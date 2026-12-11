@@ -2,6 +2,8 @@ import { useState, useEffect, Fragment } from 'react'
 import { supabase } from '../../lib/supabaseClient'
 import { generateSequence } from '../../lib/sequence'
 import { fetchAllRows } from '../../lib/fetchAll'
+import { normalizeKitCode, kitCodeNumber, KIT_CODE_PREFIX } from '../../lib/kitCode'
+import KitQrScanner from './KitQrScanner'
 
 // Fase K-1 (2026-08-11) — FreshInset Global's side of MatriSure Kit
 // stewardship: register brand-new serialized kit units, then release a lot
@@ -18,6 +20,10 @@ const STATUS_LABEL = {
   destroyed:  'Destruido',
 }
 
+// A QR kit released to a Distributor but not yet received there (Rule 60).
+const statusLabel = (u) =>
+  u.status === 'released' && u.label_version === 'qr' && !u.received_at ? 'En tránsito' : (STATUS_LABEL[u.status] || u.status)
+
 export default function KitsGlobal({ profile }) {
   const [units, setUnits] = useState([])
   const [orgs, setOrgs] = useState([])
@@ -28,6 +34,15 @@ export default function KitsGlobal({ profile }) {
   const [quantity, setQuantity] = useState('1')
   const [registerError, setRegisterError] = useState('')
   const [registerSaving, setRegisterSaving] = useState(false)
+
+  // Alta con QR (Rule 60, 2026-12-10): tarjetas nuevas, códigos correlativos
+  // impresos por fábrica — se escanea la primera y se indica cuántas.
+  // 'legacy' = tarjetas viejas sin QR, flujo de siempre con tracking manual.
+  const [registerMode, setRegisterMode] = useState('qr')
+  const [scanning, setScanning] = useState(false)
+  const [firstQrCode, setFirstQrCode] = useState('')
+  const [firstQrRaw, setFirstQrRaw] = useState('')
+  const [registerOk, setRegisterOk] = useState('')
 
   const [selected, setSelected] = useState(new Set())
   const [targetDistributorId, setTargetDistributorId] = useState('')
@@ -45,6 +60,9 @@ export default function KitsGlobal({ profile }) {
   const [destroyReason, setDestroyReason] = useState('')
   const [destroySaving, setDestroySaving] = useState(false)
   const [destroyError, setDestroyError] = useState('')
+  // Descarte en lote (Juan, 2026-12-10): mismo motivo para todos los
+  // seleccionados, en vez de ir uno por uno.
+  const [bulkDestroyOpen, setBulkDestroyOpen] = useState(false)
 
   const orgId = profile?.org_id
 
@@ -87,6 +105,41 @@ export default function KitsGlobal({ profile }) {
 
   const quantityNum = Number(quantity)
   const previewSequence = baseTracking.trim() && quantityNum > 0 ? generateSequence(baseTracking.trim(), quantityNum) : []
+
+  const qrStart = kitCodeNumber(firstQrCode)
+  const qrLastCode = firstQrCode && quantityNum > 0 && qrStart + quantityNum - 1 <= 999999
+    ? KIT_CODE_PREFIX + String(qrStart + quantityNum - 1).padStart(6, '0') : ''
+
+  const handleQrScanned = (raw) => {
+    setScanning(false)
+    setRegisterOk('')
+    const code = normalizeKitCode(raw)
+    if (!code) {
+      setRegisterError(`Eso no es un código QR de MatriSure: "${String(raw).slice(0, 60)}"`)
+      return
+    }
+    setRegisterError('')
+    setFirstQrCode(code)
+    setFirstQrRaw(raw)
+  }
+
+  const handleRegisterQr = async () => {
+    setRegisterError('')
+    setRegisterOk('')
+    if (!lotNumber.trim()) { setRegisterError('Completá el número de lote.'); return }
+    if (!firstQrCode) { setRegisterError('Escaneá la primera tarjeta de la serie.'); return }
+    if (!quantityNum || quantityNum < 1) { setRegisterError('La cantidad tiene que ser al menos 1.'); return }
+    if (!qrLastCode) { setRegisterError('La serie se pasa del último código posible (999999).'); return }
+    setRegisterSaving(true)
+    const { data, error } = await supabase.rpc('register_qr_kit_units', {
+      p_first_code: firstQrRaw || firstQrCode, p_quantity: quantityNum, p_lot_number: lotNumber.trim(),
+    })
+    setRegisterSaving(false)
+    if (error) { setRegisterError(error.message); return }
+    setRegisterOk(`Se dieron de alta ${data} kit${data === 1 ? '' : 's'}: ${firstQrCode.slice(-6)} a ${qrLastCode.slice(-6)}.`)
+    setLotNumber(''); setFirstQrCode(''); setFirstQrRaw(''); setQuantity('1')
+    await reload()
+  }
 
   const handleRegister = async () => {
     setRegisterError('')
@@ -146,21 +199,40 @@ export default function KitsGlobal({ profile }) {
     await reload()
   }
 
-  const openDestroy = (unitId) => { setDestroyingId(unitId); setDestroyReason(''); setDestroyError('') }
+  const openDestroy = (unitId) => { setBulkDestroyOpen(false); setDestroyingId(unitId); setDestroyReason(''); setDestroyError('') }
+  const openBulkDestroy = () => { setDestroyingId(null); setBulkDestroyOpen(true); setDestroyReason(''); setDestroyError('') }
+
+  // Shared by single and bulk discard. Chunked so a large selection doesn't
+  // overflow the request URL; also logs a 'destroyed' movement per kit so
+  // the discard shows up in each kit's history.
+  const destroyUnits = async (ids) => {
+    const reason = destroyReason.trim()
+    const now = new Date().toISOString()
+    for (let i = 0; i < ids.length; i += 200) {
+      const chunk = ids.slice(i, i + 200)
+      const { error } = await supabase.from('kit_units').update({
+        status: 'destroyed', destroyed_at: now, destroyed_by: profile.id, destroyed_reason: reason,
+      }).in('id', chunk)
+      if (error) return error
+      await supabase.from('kit_unit_movements').insert(chunk.map(id => ({
+        kit_unit_id: id, action: 'destroyed', from_org_id: orgId, to_org_id: orgId, moved_by: profile.id, notes: reason,
+      })))
+    }
+    return null
+  }
+
   const confirmDestroy = async () => {
     if (!destroyReason.trim()) { setDestroyError('Contá brevemente qué encontraste mal con el kit.'); return }
+    const ids = bulkDestroyOpen ? [...selected] : [destroyingId]
+    if (ids.length === 0) { setDestroyError('No hay kits seleccionados.'); return }
     setDestroySaving(true)
     setDestroyError('')
-    const { error } = await supabase.from('kit_units').update({
-      status: 'destroyed',
-      destroyed_at: new Date().toISOString(),
-      destroyed_by: profile.id,
-      destroyed_reason: destroyReason.trim(),
-    }).eq('id', destroyingId)
+    const error = await destroyUnits(ids)
     setDestroySaving(false)
-    if (error) { setDestroyError(error.message); return }
+    if (error) { setDestroyError(error.message); await reload(); return }
     setDestroyingId(null)
-    setSelected(prev => { const next = new Set(prev); next.delete(destroyingId); return next })
+    setBulkDestroyOpen(false)
+    setSelected(prev => { const next = new Set(prev); ids.forEach(id => next.delete(id)); return next })
     await reload()
   }
 
@@ -169,7 +241,7 @@ export default function KitsGlobal({ profile }) {
   return (
     <div>
       <div className="alert info" style={{marginBottom:'16px'}}>
-        🧪 Registrá kits MatriSure nuevos con su número de tracking individual. Antes de liberar un lote a un Distribuidor, descartá las unidades que no pasen el control de calidad y confirmá el chequeo — recién ahí se habilita la liberación.
+        🧪 Registrá kits MatriSure nuevos: las tarjetas con QR se dan de alta escaneando la primera de la serie; las viejas sin QR, con su número de tracking. Antes de liberar un lote a un Distribuidor, descartá las unidades que no pasen el control de calidad y confirmá el chequeo — recién ahí se habilita la liberación.
       </div>
 
       {/* Register new units */}
@@ -177,7 +249,58 @@ export default function KitsGlobal({ profile }) {
         <div style={{padding:'14px 20px', borderBottom:'0.5px solid #ddddd5'}}>
           <span style={{fontSize:'15px', fontWeight:700, color:'#0b4358'}}>Registrar kits nuevos</span>
         </div>
-        {registerError && <div style={{padding:'10px 20px', color:'#8b2020', fontSize:'12px', background:'#fdeaea'}}>⚠️ {registerError}</div>}
+        <div style={{padding:'12px 20px 0', display:'flex', gap:'8px', flexWrap:'wrap'}}>
+          {[['qr', '📱 Tarjetas con QR'], ['legacy', 'Tarjetas viejas (sin QR)']].map(([mode, label]) => (
+            <button key={mode} className={registerMode === mode ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'}
+              onClick={() => { setRegisterMode(mode); setRegisterError(''); setRegisterOk(''); setScanning(false) }}>{label}</button>
+          ))}
+        </div>
+        {registerError && <div style={{margin:'12px 20px 0', padding:'10px 12px', borderRadius:'8px', color:'#8b2020', fontSize:'12px', background:'#fdeaea'}}>⚠️ {registerError}</div>}
+        {registerOk && <div style={{margin:'12px 20px 0', padding:'10px 12px', borderRadius:'8px', color:'#1f6b35', fontSize:'12px', background:'#eaf7ee'}}>✅ {registerOk}</div>}
+
+        {registerMode === 'qr' ? (
+          <div style={{padding:'16px 20px'}}>
+            <div style={{fontSize:'12px', color:'#6b6b6b', marginBottom:'12px'}}>
+              Los códigos vienen correlativos de fábrica: escaneá la <strong>primera</strong> tarjeta de la serie e indicá cuántas son. Solo FreshInset Global puede dar de alta códigos nuevos.
+            </div>
+            {scanning ? (
+              <KitQrScanner title="Escaneá la primera tarjeta de la serie" onScan={handleQrScanned} onCancel={() => setScanning(false)}/>
+            ) : (
+              <div style={{display:'flex', flexWrap:'wrap', gap:'10px', alignItems:'flex-end'}}>
+                <div>
+                  <label style={{display:'block', fontSize:'11px', color:'#888', marginBottom:'4px'}}>Número de lote</label>
+                  <input value={lotNumber} onChange={e => setLotNumber(e.target.value)} placeholder="Ej: 2026.12.10"
+                    style={{padding:'8px 10px', borderRadius:'7px', border:'1.5px solid #dde0d5', fontSize:'14px', width:'140px'}}/>
+                </div>
+                <div>
+                  <label style={{display:'block', fontSize:'11px', color:'#888', marginBottom:'4px'}}>Primera tarjeta</label>
+                  {firstQrCode ? (
+                    <div style={{display:'flex', gap:'6px', alignItems:'center'}}>
+                      <span style={{padding:'8px 10px', borderRadius:'7px', background:'#f5f5ee', fontFamily:'monospace', fontSize:'13px', fontWeight:700}}>{firstQrCode}</span>
+                      <button className="btn-secondary btn-sm" onClick={() => setScanning(true)}>Cambiar</button>
+                    </div>
+                  ) : (
+                    <button className="btn-secondary btn-sm" onClick={() => { setRegisterOk(''); setScanning(true) }}>📷 Escanear primera tarjeta</button>
+                  )}
+                </div>
+                <div>
+                  <label style={{display:'block', fontSize:'11px', color:'#888', marginBottom:'4px'}}>Cantidad</label>
+                  <input type="number" min="1" max="5000" value={quantity} onChange={e => setQuantity(e.target.value)}
+                    style={{padding:'8px 10px', borderRadius:'7px', border:'1.5px solid #dde0d5', fontSize:'14px', width:'90px'}}/>
+                </div>
+                <button className="btn-primary btn-sm" disabled={registerSaving || !firstQrCode} onClick={handleRegisterQr}>
+                  {registerSaving ? 'Guardando…' : 'Dar de alta'}
+                </button>
+              </div>
+            )}
+            {!scanning && firstQrCode && qrLastCode && (
+              <div style={{marginTop:'12px', fontSize:'12px', color:'#0b4358'}}>
+                Se van a dar de alta {quantityNum} kit{quantityNum === 1 ? '' : 's'}: <strong>{firstQrCode.slice(-6)}</strong> a <strong>{qrLastCode.slice(-6)}</strong>. Revisá que la última tarjeta de la serie tenga el número <strong>{qrLastCode.slice(-6)}</strong>.
+              </div>
+            )}
+          </div>
+        ) : (
+        <>
         <div style={{padding:'16px 20px', display:'flex', flexWrap:'wrap', gap:'10px', alignItems:'flex-end'}}>
           <div>
             <label style={{display:'block', fontSize:'11px', color:'#888', marginBottom:'4px'}}>Número de lote</label>
@@ -202,6 +325,8 @@ export default function KitsGlobal({ profile }) {
           <div style={{padding:'0 20px 16px', fontSize:'12px', color:'#0b4358'}}>
             Se van a crear {previewSequence.length} unidades: <strong>{previewSequence[0]}</strong> a <strong>{previewSequence[previewSequence.length - 1]}</strong>
           </div>
+        )}
+        </>
         )}
       </div>
 
@@ -238,8 +363,26 @@ export default function KitsGlobal({ profile }) {
                 title={!qcConfirmed ? 'Tildá la confirmación de control de calidad primero' : undefined}>
                 {releaseSaving ? 'Liberando…' : `Liberar (${selected.size})`}
               </button>
+              <button className="btn-secondary btn-sm" disabled={selected.size === 0} onClick={openBulkDestroy}
+                title="Descartar todos los kits seleccionados con un mismo motivo">
+                🗑️ Descartar seleccionados ({selected.size})
+              </button>
               {distributors.length === 0 && <span style={{fontSize:'11px', color:'#b06a00'}}>No hay Distribuidores dados de alta todavía.</span>}
             </div>
+            {bulkDestroyOpen && (
+              <div style={{padding:'12px 20px', background:'#fdeaea', borderBottom:'0.5px solid #ddddd5', display:'flex', flexWrap:'wrap', gap:'8px', alignItems:'center'}}>
+                <span style={{fontSize:'12px', fontWeight:700, color:'#8b2020'}}>
+                  ¿Por qué se descartan estos {selected.size} kit{selected.size === 1 ? '' : 's'}? (el mismo motivo para todos)
+                </span>
+                <input value={destroyReason} onChange={e => setDestroyReason(e.target.value)} placeholder="Ej: prueba del sistema / lote dañado"
+                  style={{flex:1, minWidth:'200px', padding:'7px 10px', borderRadius:'6px', border:'0.5px solid #ccc', fontSize:'13px'}}/>
+                <button className="btn-primary btn-sm" style={{background:'#8b2020'}} disabled={destroySaving || selected.size === 0} onClick={confirmDestroy}>
+                  {destroySaving ? 'Descartando…' : `Confirmar descarte (${selected.size})`}
+                </button>
+                <button className="btn-secondary btn-sm" onClick={() => setBulkDestroyOpen(false)}>Cancelar</button>
+                {destroyError && <span style={{fontSize:'11px', color:'#8b2020'}}>⚠️ {destroyError}</span>}
+              </div>
+            )}
             <div className="table-scroll"><table style={{width:'100%', borderCollapse:'collapse', fontSize:'13px'}}>
               <thead>
                 <tr>
@@ -310,7 +453,7 @@ export default function KitsGlobal({ profile }) {
                   <td style={{padding:'10px 16px', fontWeight:700, fontFamily:'monospace'}}>{u.tracking_number}</td>
                   <td style={{padding:'10px 16px', color:'#6b6b6b'}}>{u.lot_number}</td>
                   <td style={{padding:'10px 16px'}}>{orgById.get(u.org_id)?.name || '—'}</td>
-                  <td style={{padding:'10px 16px'}}>{STATUS_LABEL[u.status] || u.status}</td>
+                  <td style={{padding:'10px 16px'}}>{statusLabel(u)}</td>
                 </tr>
               ))}
             </tbody>

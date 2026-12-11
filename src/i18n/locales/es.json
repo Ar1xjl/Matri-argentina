@@ -677,5 +677,15 @@
     "mismatch": "Las contraseñas no coinciden.",
     "submit": "Guardar nueva contraseña",
     "submitting": "Guardando…"
+  },
+  "kitScanner": {
+    "title": "Escaneá el QR de la tarjeta MatriSure",
+    "hint": "Apuntá la cámara al código QR. Se lee solo, no hace falta sacar foto.",
+    "cameraError": "No se pudo acceder a la cámara. Revisá los permisos del navegador, o escribí el código a mano abajo.",
+    "manualLabel": "¿No se puede leer? Escribilo a mano",
+    "manualPlaceholder": "Ej: FRESH-INSET-S-A-MATRI-SURE-000123 o el número de una tarjeta vieja",
+    "useManual": "Usar este código",
+    "cancel": "Cancelar",
+    "read": "Código leído"
   }
 }
