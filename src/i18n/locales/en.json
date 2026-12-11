@@ -432,7 +432,12 @@
       "discardPlaceholder": "E.g.: arrived without a vacuum seal",
       "discardReasonRequired": "Briefly say what was wrong with the kit.",
       "confirmDiscard": "Confirm discard",
-      "browseTitle": "Your available kits"
+      "browseTitle": "Your available kits",
+      "scanButton": "Scan the kit",
+      "scanTitle": "Scan the QR on the card you're going to use",
+      "scanOk": "Kit {{tracking}} ready to use.",
+      "scanNotYours": "Code {{code}} doesn't match any of your available kits. Check the card or ask your Manager to assign it to you.",
+      "orPick": "Or pick it from the list (old cards without QR, or a damaged QR):"
     },
     "livePhotoNotice": "📸 MatriSure Kit photos must be taken live from the device's camera. Gallery uploads are not allowed.",
     "kitStats": {

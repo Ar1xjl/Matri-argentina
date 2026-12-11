@@ -432,7 +432,12 @@
       "discardPlaceholder": "Ej: llegó sin sellar al vacío",
       "discardReasonRequired": "Contá brevemente qué encontraste mal con el kit.",
       "confirmDiscard": "Confirmar descarte",
-      "browseTitle": "Tus kits disponibles"
+      "browseTitle": "Tus kits disponibles",
+      "scanButton": "Escanear el kit",
+      "scanTitle": "Escaneá el QR de la tarjeta que vas a usar",
+      "scanOk": "Kit {{tracking}} listo para usar.",
+      "scanNotYours": "El código {{code}} no corresponde a ninguno de tus kits disponibles. Revisá la tarjeta o pedile a tu Manager que te la asigne.",
+      "orPick": "O elegilo de la lista (tarjetas viejas sin QR o QR dañado):"
     },
     "livePhotoNotice": "📸 Las fotos del Kit MatriSure deben tomarse en vivo desde la cámara del dispositivo. No se permiten cargas desde la galería.",
     "kitStats": {

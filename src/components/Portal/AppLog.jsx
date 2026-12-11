@@ -4,6 +4,7 @@ import sureLogo from '../../assets/logos/MatriSure_Logo.png'
 import sureImg  from '../../assets/images/MatriSure_Kit.png'
 import ApplicationForm from './ApplicationForm'
 import MatriSureCapture from './MatriSureCapture'
+import KitQrScanner from './KitQrScanner'
 import MatriSurePhotoModal from './MatriSurePhotoModal'
 import TreatmentPhotosModal from './TreatmentPhotosModal'
 import RoomHistory from './RoomHistory'
@@ -11,7 +12,7 @@ import { pouchBreakdownDisplay } from '../../lib/dosing'
 import { exportToExcel } from '../../lib/tableTools'
 import { formatDate } from '../../lib/formatters'
 
-export default function AppLog({ treatments = [], operatorName, onStartApplication, onFinishApplication, onSubmitMatriSure, onGetPhotoUrl, myKitUnits = [], onUseKit, onDiscardKit }) {
+export default function AppLog({ treatments = [], operatorName, onStartApplication, onFinishApplication, onSubmitMatriSure, onGetPhotoUrl, myKitUnits = [], onUseKit, onDiscardKit, onScanKit }) {
   const { t } = useTranslation()
 
   // "En curso" isn't a stored status (see Portal.jsx's startApplication/
@@ -51,6 +52,11 @@ export default function AppLog({ treatments = [], operatorName, onStartApplicati
   // handleStartPhoto — so a cancelled camera step never leaves a kit
   // wrongly marked used.
   const [selectedKitId, setSelectedKitId] = useState('')
+  // Rule 60 (2026-12-11): scanning the physical card is the main way to pick
+  // the kit at Inicio; the list stays below as a fallback (old cards without
+  // QR, damaged QR). Each scan is logged in kit_scans via onScanKit.
+  const [kitScanning, setKitScanning] = useState(false)
+  const [kitScanMsg, setKitScanMsg] = useState(null) // { ok: bool, text }
   const [submitting, setSubmitting] = useState(false)
   const [actionError, setActionError] = useState('')
   const [viewingPhoto, setViewingPhoto] = useState(null)
@@ -80,9 +86,25 @@ export default function AppLog({ treatments = [], operatorName, onStartApplicati
   const handleStartTime = ({ startTime }) => {
     setPendingTime({ startTime })
     setSelectedKitId('')
+    setKitScanMsg(null)
+    setKitScanning(myKitUnits.some(k => k.status === 'assigned'))
     setView(myKitUnits.length > 0 ? 'choosekit' : 'applystart')
   }
   const handleEndTime   = ({ endTime })   => { setPendingTime({ endTime });   setView('applyend') }
+
+  const handleKitScanned = async (raw) => {
+    setKitScanning(false)
+    const available = myKitUnits.filter(k => k.status === 'assigned')
+    const res = await onScanKit?.(raw, selected?.id)
+    if (res?.error) { setKitScanMsg({ ok: false, text: res.error }); return }
+    const kit = res?.data?.result === 'ok' ? available.find(k => k.id === res.data.kit_unit_id) : null
+    if (!kit) {
+      setKitScanMsg({ ok: false, text: t('appLog.chooseKit.scanNotYours', { code: res?.data?.code || raw }) })
+      return
+    }
+    setSelectedKitId(kit.id)
+    setKitScanMsg({ ok: true, text: t('appLog.chooseKit.scanOk', { tracking: kit.tracking_number }) })
+  }
 
   const cancelFlow = () => { setPendingTime(null); setSelected(null); setView('list') }
 
@@ -226,6 +248,25 @@ export default function AppLog({ treatments = [], operatorName, onStartApplicati
           <div style={{fontSize:'14px', fontWeight:700, color:'#0b4358', marginBottom:'12px'}}>
             {t('appLog.chooseKit.title')}
           </div>
+          {kitScanning && availableKits.length > 0 && (
+            <div style={{marginBottom:'16px'}}>
+              <KitQrScanner title={t('appLog.chooseKit.scanTitle')} onScan={handleKitScanned} onCancel={() => setKitScanning(false)}/>
+            </div>
+          )}
+          {!kitScanning && availableKits.length > 0 && (
+            <button className="btn-lime" style={{width:'100%', marginBottom:'12px'}} onClick={() => { setKitScanMsg(null); setKitScanning(true) }}>
+              📷 {t('appLog.chooseKit.scanButton')}
+            </button>
+          )}
+          {kitScanMsg && (
+            <div style={{fontSize:'12px', borderRadius:'8px', padding:'10px 12px', marginBottom:'12px',
+              color: kitScanMsg.ok ? '#1f6b35' : '#8b2020', background: kitScanMsg.ok ? '#eaf7ee' : '#fdeaea'}}>
+              {kitScanMsg.ok ? '✅' : '⚠️'} {kitScanMsg.text}
+            </div>
+          )}
+          {availableKits.length > 0 && !kitScanning && (
+            <div style={{fontSize:'11px', color:'#888', marginBottom:'8px'}}>{t('appLog.chooseKit.orPick')}</div>
+          )}
           {availableKits.length === 0 ? (
             <div style={{fontSize:'12px', color:'#8b2020', background:'#fdeaea', borderRadius:'8px', padding:'10px 12px', marginBottom:'16px'}}>
               {t('appLog.review.noKitsAvailable')}

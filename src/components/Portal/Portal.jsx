@@ -766,6 +766,16 @@ export default function Portal({ onSignOut }) {
     return { error: null }
   }
 
+  // Rule 60 (2026-12-11) — the Aplicador scans the physical kit at Inicio.
+  // scan_kit_code only looks the code up and logs the scan (kit route
+  // history); it never registers or consumes anything — use_kit_unit still
+  // locks the kit once the Start photo saves.
+  const scanKitCode = async (raw, treatmentId) => {
+    const { data, error } = await supabase.rpc('scan_kit_code', { p_raw: raw, p_context: 'use', p_treatment_id: treatmentId })
+    if (error) { console.error('[scanKitCode]', error); return { error: error.message } }
+    return { data, error: null }
+  }
+
   // Backport from DECCO-MatriSure's own Fase 7 (2026-08-25) — the Aplicador
   // can discard a kit already assigned to them if it turns out damaged.
   // Validation (kit really assigned to the caller, still unused) lives in
@@ -896,8 +906,8 @@ export default function Portal({ onSignOut }) {
                       onSelectPlan={selectSeasonPlan} onCreatePlan={createSeasonPlan} />,
     generators: <Generators orgId={profile?.org_id} seasonPlanLines={activePlanLines} coldRooms={coldRooms} profile={profile} />,
     documents:  <Documents profile={profile} myRoles={myRoles} />,
-    applog:     <AppLog treatments={treatments} operatorName={profile?.full_name} onStartApplication={startApplication} onFinishApplication={finishApplication} onSubmitMatriSure={submitMatriSure} onGetPhotoUrl={getMatriSurePhotoUrl} myKitUnits={myKitUnits} onUseKit={useKitUnit} onDiscardKit={discardKitUnit} />,
-    myapplications: <AppLog treatments={myAssignedApplications} operatorName={profile?.full_name} onStartApplication={startApplication} onFinishApplication={finishApplication} onSubmitMatriSure={submitMatriSure} onGetPhotoUrl={getMatriSurePhotoUrl} myKitUnits={myKitUnits} onUseKit={useKitUnit} onDiscardKit={discardKitUnit} />,
+    applog:     <AppLog treatments={treatments} operatorName={profile?.full_name} onStartApplication={startApplication} onFinishApplication={finishApplication} onSubmitMatriSure={submitMatriSure} onGetPhotoUrl={getMatriSurePhotoUrl} myKitUnits={myKitUnits} onUseKit={useKitUnit} onDiscardKit={discardKitUnit} onScanKit={scanKitCode} />,
+    myapplications: <AppLog treatments={myAssignedApplications} operatorName={profile?.full_name} onStartApplication={startApplication} onFinishApplication={finishApplication} onSubmitMatriSure={submitMatriSure} onGetPhotoUrl={getMatriSurePhotoUrl} myKitUnits={myKitUnits} onUseKit={useKitUnit} onDiscardKit={discardKitUnit} onScanKit={scanKitCode} />,
     wassington: <Wassington treatments={treatments} onApprove={approveTreatment} onReject={rejectTreatment} onGetPhotoUrl={getMatriSurePhotoUrl} onResolveMatriSure={resolveMatriSureReview} profile={profile} myRoles={myRoles} onSaveFirmnessEvaluation={submitFirmnessEvaluation} onGetFirmnessPdfUrl={getFirmnessEvaluationPdfUrl} onFetchExpiredLots={fetchExpiredLots} onAssignApplicator={assignTreatmentApplicator} />,
     users:      <Users profile={profile} />,
     profile:    <Profile profile={profile} />,
