@@ -1,6 +1,9 @@
 import { useState, useEffect, Fragment } from 'react'
 import { supabase } from '../../lib/supabaseClient'
 import { fetchAllRows } from '../../lib/fetchAll'
+import { generateSequence } from '../../lib/sequence'
+import { normalizeKitCode } from '../../lib/kitCode'
+import KitQrScanner from './KitQrScanner'
 
 // Fase K-1c (2026-08-11) — the Distribuidor's side of MatriSure Kit
 // stewardship: stock that Global released shows up here directly (no
@@ -8,6 +11,12 @@ import { fetchAllRows } from '../../lib/fetchAll'
 // assigns specific units to one of their own Aplicadores, gated by the same
 // 5-item QA checklist as the Treatment Dispatch Checklist. See project
 // memory "matri-kit-stewardship-integration" for the full design.
+//
+// Rule 60 (2026-12-10): released kits now arrive "En tránsito" and the
+// Manager receives a box by scanning the first card + typing how many
+// arrived (correlative codes). Fewer than released = partial receipt, the
+// rest stays in transit. Applies to QR and old cards alike in this screen
+// (old cards: type the first tracking number in the scanner's manual box).
 
 const CHECKLIST_ITEMS = [
   { key: 'training_completed',         label: 'Protocolo y capacitación en manejo de calidad de MatriSure realizada.' },
@@ -45,6 +54,15 @@ export default function KitsDistributor({ profile }) {
   const [destroyReason, setDestroyReason] = useState('')
   const [destroySaving, setDestroySaving] = useState(false)
   const [destroyError, setDestroyError] = useState('')
+  const [bulkDestroyOpen, setBulkDestroyOpen] = useState(false)
+
+  const [receiveScanning, setReceiveScanning] = useState(false)
+  const [receiveFirst, setReceiveFirst] = useState('')   // normalized first code
+  const [receiveRaw, setReceiveRaw] = useState('')       // what the camera/keyboard gave
+  const [receiveQty, setReceiveQty] = useState('')
+  const [receiveError, setReceiveError] = useState('')
+  const [receiveOk, setReceiveOk] = useState('')
+  const [receiveSaving, setReceiveSaving] = useState(false)
 
   const orgId = profile?.org_id
 
@@ -79,7 +97,9 @@ export default function KitsDistributor({ profile }) {
   const applicators = members.filter(m => rolesOf(m).includes('operator')).sort((a, b) => (a.full_name || '').localeCompare(b.full_name || ''))
   const applicatorById = new Map(members.map(m => [m.id, m]))
   // Oldest-received first — same FIFO principle as Global's release screen.
-  const unassigned = units.filter(u => u.status === 'released')
+  const inTransit = units.filter(u => u.status === 'released' && !u.received_at)
+  const unassigned = units.filter(u => u.status === 'released' && u.received_at)
+    .sort((a, b) => new Date(a.received_at) - new Date(b.received_at))
   const assignedOrBeyond = units.filter(u => u.status !== 'released')
 
   const toggleSelect = (id) => {
@@ -101,6 +121,7 @@ export default function KitsDistributor({ profile }) {
   const toggleChecklistItem = (key) => setChecklist(prev => ({ ...prev, [key]: !prev[key] }))
 
   const openAssignForm = () => {
+    setBulkDestroyOpen(false)
     setChecklist(EMPTY_CHECKLIST)
     setTargetApplicatorId('')
     setAssignError('')
@@ -132,21 +153,76 @@ export default function KitsDistributor({ profile }) {
     await reload()
   }
 
-  const openDestroy = (unitId) => { setDestroyingId(unitId); setDestroyReason(''); setDestroyError('') }
+  // Receipt by range: the codes this box should contain, and how many of
+  // them are actually waiting here in transit (preview before confirming).
+  const receiveQtyNum = Number(receiveQty)
+  const receiveCodes = receiveFirst && receiveQtyNum > 0 && receiveQtyNum <= 5000
+    ? generateSequence(receiveFirst, receiveQtyNum) : []
+  const inTransitCodes = new Set(inTransit.map(u => u.tracking_number.toUpperCase()))
+  const receiveMatches = receiveCodes.filter(c => inTransitCodes.has(c)).length
+
+  const handleReceiveScanned = (raw) => {
+    setReceiveScanning(false)
+    setReceiveOk('')
+    const code = normalizeKitCode(raw) || String(raw).trim().toUpperCase()
+    if (!inTransitCodes.has(code)) {
+      setReceiveError(`El código ${code} no figura en tránsito hacia tu organización.`)
+      setReceiveFirst(''); setReceiveRaw('')
+      return
+    }
+    setReceiveError('')
+    setReceiveFirst(code)
+    setReceiveRaw(raw)
+    // Default quantity: how many consecutive codes from here are in transit.
+    const run = generateSequence(code, Math.min(5000, inTransit.length))
+    let n = 0
+    while (n < run.length && inTransitCodes.has(run[n])) n++
+    setReceiveQty(String(n || 1))
+  }
+
+  const handleReceive = async () => {
+    setReceiveError('')
+    if (!receiveFirst) { setReceiveError('Escaneá la primera tarjeta de la caja.'); return }
+    if (!receiveQtyNum || receiveQtyNum < 1) { setReceiveError('Indicá cuántos kits llegaron.'); return }
+    setReceiveSaving(true)
+    const { data, error } = await supabase.rpc('receive_kit_units', {
+      p_tracking_numbers: receiveCodes, p_scanned_raw: receiveRaw || receiveFirst,
+    })
+    setReceiveSaving(false)
+    if (error) { setReceiveError(error.message); return }
+    const left = inTransit.length - data
+    setReceiveOk(`Recibiste ${data} kit${data === 1 ? '' : 's'}.` + (left > 0 ? ` Quedan ${left} en tránsito.` : ''))
+    setReceiveFirst(''); setReceiveRaw(''); setReceiveQty('')
+    await reload()
+  }
+
+  const openDestroy = (unitId) => { setBulkDestroyOpen(false); setDestroyingId(unitId); setDestroyReason(''); setDestroyError('') }
+  const openBulkDestroy = () => { setDestroyingId(null); setShowAssignForm(false); setBulkDestroyOpen(true); setDestroyReason(''); setDestroyError('') }
+
+  // Single and bulk discard share this; chunked, and logged as a movement
+  // so the discard shows up in each kit's history.
   const confirmDestroy = async () => {
     if (!destroyReason.trim()) { setDestroyError('Contá brevemente qué encontraste mal con el kit.'); return }
+    const ids = bulkDestroyOpen ? [...selected] : [destroyingId]
+    if (ids.length === 0) { setDestroyError('No hay kits seleccionados.'); return }
     setDestroySaving(true)
     setDestroyError('')
-    const { error } = await supabase.from('kit_units').update({
-      status: 'destroyed',
-      destroyed_at: new Date().toISOString(),
-      destroyed_by: profile.id,
-      destroyed_reason: destroyReason.trim(),
-    }).eq('id', destroyingId)
+    const reason = destroyReason.trim()
+    const now = new Date().toISOString()
+    for (let i = 0; i < ids.length; i += 200) {
+      const chunk = ids.slice(i, i + 200)
+      const { error } = await supabase.from('kit_units').update({
+        status: 'destroyed', destroyed_at: now, destroyed_by: profile.id, destroyed_reason: reason,
+      }).in('id', chunk)
+      if (error) { setDestroySaving(false); setDestroyError(error.message); await reload(); return }
+      await supabase.from('kit_unit_movements').insert(chunk.map(id => ({
+        kit_unit_id: id, action: 'destroyed', from_org_id: orgId, to_org_id: orgId, moved_by: profile.id, notes: reason,
+      })))
+    }
     setDestroySaving(false)
-    if (error) { setDestroyError(error.message); return }
     setDestroyingId(null)
-    setSelected(prev => { const next = new Set(prev); next.delete(destroyingId); return next })
+    setBulkDestroyOpen(false)
+    setSelected(prev => { const next = new Set(prev); ids.forEach(id => next.delete(id)); return next })
     await reload()
   }
 
@@ -155,12 +231,81 @@ export default function KitsDistributor({ profile }) {
   return (
     <div>
       <div className="alert info" style={{marginBottom:'16px'}}>
-        🧪 Los kits que FreshInset te libera aparecen acá directamente como tu stock — sin ningún paso de confirmación aparte. Asignalos a un Aplicador cuando estén listos para usarse, o descartalos si llegan en mal estado.
+        🧪 Los kits que FreshInset te envía aparecen primero <strong>En tránsito</strong>. Cuando llega la caja, escaneá la primera tarjeta e indicá cuántas llegaron: pasan a tu stock. Después asignalos a un Aplicador, o descartalos si llegaron en mal estado.
       </div>
 
+      {/* In transit + receipt (Rule 60) */}
+      {(inTransit.length > 0 || receiveOk) && (
+        <div style={{background:'#fff', borderRadius:'12px', border:'0.5px solid #ddddd5', overflow:'hidden', boxShadow:'0 1px 3px rgba(0,0,0,.06)', marginBottom:'16px'}}>
+          <div style={{padding:'14px 20px', borderBottom:'0.5px solid #ddddd5', display:'flex', flexWrap:'wrap', gap:'10px', alignItems:'center', justifyContent:'space-between'}}>
+            <span style={{fontSize:'15px', fontWeight:700, color:'#0b4358'}}>🚚 En tránsito — {inTransit.length} kit{inTransit.length === 1 ? '' : 's'}</span>
+            {inTransit.length > 0 && !receiveScanning && (
+              <button className="btn-lime btn-sm" onClick={() => { setReceiveOk(''); setReceiveError(''); setReceiveScanning(true) }}>📷 Recibir caja</button>
+            )}
+          </div>
+          {receiveError && <div style={{margin:'12px 20px 0', padding:'10px 12px', borderRadius:'8px', color:'#8b2020', fontSize:'12px', background:'#fdeaea'}}>⚠️ {receiveError}</div>}
+          {receiveOk && <div style={{margin:'12px 20px 0', padding:'10px 12px', borderRadius:'8px', color:'#1f6b35', fontSize:'12px', background:'#eaf7ee'}}>✅ {receiveOk}</div>}
+
+          {receiveScanning && (
+            <div style={{padding:'16px 20px'}}>
+              <KitQrScanner title="Escaneá la primera tarjeta de la caja" onScan={handleReceiveScanned} onCancel={() => setReceiveScanning(false)}/>
+            </div>
+          )}
+
+          {receiveFirst && !receiveScanning && (
+            <div style={{padding:'16px 20px', borderBottom:'0.5px solid #ddddd5', background:'#f0f7ff'}}>
+              <div style={{display:'flex', flexWrap:'wrap', gap:'10px', alignItems:'flex-end'}}>
+                <div>
+                  <label style={{display:'block', fontSize:'11px', color:'#888', marginBottom:'4px'}}>Primera tarjeta</label>
+                  <span style={{display:'inline-block', padding:'8px 10px', borderRadius:'7px', background:'#fff', fontFamily:'monospace', fontSize:'13px', fontWeight:700}}>{receiveFirst}</span>
+                </div>
+                <div>
+                  <label style={{display:'block', fontSize:'11px', color:'#888', marginBottom:'4px'}}>¿Cuántos llegaron?</label>
+                  <input type="number" min="1" max="5000" value={receiveQty} onChange={e => setReceiveQty(e.target.value)}
+                    style={{padding:'8px 10px', borderRadius:'7px', border:'1.5px solid #dde0d5', fontSize:'14px', width:'90px'}}/>
+                </div>
+                <button className="btn-primary btn-sm" disabled={receiveSaving || receiveCodes.length === 0} onClick={handleReceive}>
+                  {receiveSaving ? 'Guardando…' : 'Confirmar recepción'}
+                </button>
+                <button className="btn-secondary btn-sm" onClick={() => { setReceiveFirst(''); setReceiveRaw(''); setReceiveQty('') }}>Cancelar</button>
+              </div>
+              {receiveCodes.length > 0 && (
+                <div style={{marginTop:'10px', fontSize:'12px', color: receiveMatches === receiveCodes.length ? '#0b4358' : '#8b2020'}}>
+                  Se reciben {receiveCodes.length} kit{receiveCodes.length === 1 ? '' : 's'}: <strong>{receiveCodes[0]}</strong> a <strong>{receiveCodes[receiveCodes.length - 1]}</strong>.
+                  {receiveMatches === receiveCodes.length
+                    ? ' Revisá que la última tarjeta de la caja tenga ese número.'
+                    : ` ⚠️ Solo ${receiveMatches} de esos están en tránsito hacia vos — revisá la cantidad.`}
+                </div>
+              )}
+            </div>
+          )}
+
+          {inTransit.length > 0 && (
+            <div className="table-scroll" style={{maxHeight:'260px', overflowY:'auto'}}><table style={{width:'100%', borderCollapse:'collapse', fontSize:'13px'}}>
+              <thead>
+                <tr>
+                  {['Tracking', 'Lote'].map(h => (
+                    <th key={h} style={{fontSize:'11px', fontWeight:700, color:'#6b6b6b', textTransform:'uppercase', letterSpacing:'.06em', padding:'10px 16px', textAlign:'left', borderBottom:'0.5px solid #ddddd5', background:'#f5f5ee'}}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {[...inTransit].sort((a, b) => a.tracking_number.localeCompare(b.tracking_number)).map(u => (
+                  <tr key={u.id} style={{borderBottom:'0.5px solid #ddddd5'}}>
+                    <td style={{padding:'8px 16px', fontFamily:'monospace'}}>{u.tracking_number}</td>
+                    <td style={{padding:'8px 16px', color:'#6b6b6b'}}>{u.lot_number}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+          )}
+        </div>
+      )}
+
       {/* Fase K-2e (2026-08-11) — same stat-card style as the rest of the portal's dashboards */}
-      <div className="responsive-grid" style={{display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:'14px', marginBottom:'16px'}}>
+      <div className="responsive-grid" style={{display:'grid', gridTemplateColumns:'repeat(5,1fr)', gap:'14px', marginBottom:'16px'}}>
         {[
+          { icon:'🚚', label:'En tránsito', value: inTransit.length, bg:'#fff4e0' },
           { icon:'📦', label:'Sin asignar', value: unassigned.length, bg:'#e8f4fc' },
           { icon:'👷', label:'Asignados',   value: units.filter(u => u.status === 'assigned').length,  bg:'#eaf7ee' },
           { icon:'📸', label:'Usados',      value: units.filter(u => u.status === 'used').length,      bg:'#f0f7e0' },
@@ -183,7 +328,7 @@ export default function KitsDistributor({ profile }) {
 
         {unassigned.length === 0 ? (
           <div style={{padding:'30px', textAlign:'center', color:'#888', fontSize:'13px'}}>
-            No tenés kits sin asignar todavía — van a aparecer acá cuando FreshInset te libere un lote.
+            No tenés kits sin asignar — van a aparecer acá cuando recibas una caja que esté en tránsito.
           </div>
         ) : (
           <>
@@ -196,8 +341,26 @@ export default function KitsDistributor({ profile }) {
               <button className="btn-lime btn-sm" disabled={selected.size === 0} onClick={openAssignForm}>
                 Asignar a Aplicador ({selected.size})
               </button>
+              <button className="btn-secondary btn-sm" disabled={selected.size === 0} onClick={openBulkDestroy}>
+                🗑️ Descartar seleccionados ({selected.size})
+              </button>
               {applicators.length === 0 && <span style={{fontSize:'11px', color:'#b06a00'}}>Todavía no tenés ningún Aplicador dado de alta en Usuarios.</span>}
             </div>
+
+            {bulkDestroyOpen && (
+              <div style={{padding:'12px 20px', background:'#fdeaea', borderBottom:'0.5px solid #ddddd5', display:'flex', flexWrap:'wrap', gap:'8px', alignItems:'center'}}>
+                <span style={{fontSize:'12px', fontWeight:700, color:'#8b2020'}}>
+                  ¿Por qué se descartan estos {selected.size} kit{selected.size === 1 ? '' : 's'}? (el mismo motivo para todos)
+                </span>
+                <input value={destroyReason} onChange={e => setDestroyReason(e.target.value)} placeholder="Ej: la caja llegó rota"
+                  style={{flex:1, minWidth:'200px', padding:'7px 10px', borderRadius:'6px', border:'0.5px solid #ccc', fontSize:'13px'}}/>
+                <button className="btn-primary btn-sm" style={{background:'#8b2020'}} disabled={destroySaving || selected.size === 0} onClick={confirmDestroy}>
+                  {destroySaving ? 'Descartando…' : `Confirmar descarte (${selected.size})`}
+                </button>
+                <button className="btn-secondary btn-sm" onClick={() => setBulkDestroyOpen(false)}>Cancelar</button>
+                {destroyError && <span style={{fontSize:'11px', color:'#8b2020'}}>⚠️ {destroyError}</span>}
+              </div>
+            )}
 
             {/* Assign form — right under the toolbar so it's never hidden below a long table */}
             {showAssignForm && (
@@ -257,7 +420,7 @@ export default function KitsDistributor({ profile }) {
                     </td>
                     <td style={{padding:'10px 16px', fontWeight:700, fontFamily:'monospace'}}>{u.tracking_number}</td>
                     <td style={{padding:'10px 16px', color:'#6b6b6b'}}>{u.lot_number}</td>
-                    <td style={{padding:'10px 16px', color:'#6b6b6b'}}>{new Date(u.created_at).toLocaleDateString('es-AR')}</td>
+                    <td style={{padding:'10px 16px', color:'#6b6b6b'}}>{new Date(u.received_at).toLocaleDateString('es-AR')}</td>
                     <td style={{padding:'10px 16px'}}>
                       <button className="btn-secondary btn-sm" onClick={() => openDestroy(u.id)} title="Descartar por mal estado">🗑️ Descartar</button>
                     </td>
