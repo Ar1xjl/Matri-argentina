@@ -4,6 +4,7 @@ import { fetchAllRows } from '../../lib/fetchAll'
 import { generateSequence } from '../../lib/sequence'
 import { normalizeKitCode } from '../../lib/kitCode'
 import KitQrScanner from './KitQrScanner'
+import KitHistory, { KitNumberButton } from './KitHistory'
 
 // Fase K-1c (2026-08-11) — the Distribuidor's side of MatriSure Kit
 // stewardship: stock that Global released shows up here directly (no
@@ -32,6 +33,7 @@ const STATUS_LABEL = { assigned: 'Asignado', used: 'Usado', destroyed: 'Destruid
 function rolesOf(m) { return (m?.user_roles || []).map(r => r.role) }
 
 export default function KitsDistributor({ profile }) {
+  const [historyId, setHistoryId] = useState(null) // kit open in the history card (Rule 60)
   const [units, setUnits] = useState([])
   const [members, setMembers] = useState([])
   const [loading, setLoading] = useState(true)
@@ -234,6 +236,8 @@ export default function KitsDistributor({ profile }) {
         🧪 Los kits que FreshInset te envía aparecen primero <strong>En tránsito</strong>. Cuando llega la caja, escaneá la primera tarjeta e indicá cuántas llegaron: pasan a tu stock. Después asignalos a un Aplicador, o descartalos si llegaron en mal estado.
       </div>
 
+      <KitHistory unitId={historyId} onSelect={setHistoryId}/>
+
       {/* In transit + receipt (Rule 60) */}
       {(inTransit.length > 0 || receiveOk) && (
         <div style={{background:'#fff', borderRadius:'12px', border:'0.5px solid #ddddd5', overflow:'hidden', boxShadow:'0 1px 3px rgba(0,0,0,.06)', marginBottom:'16px'}}>
@@ -292,7 +296,7 @@ export default function KitsDistributor({ profile }) {
               <tbody>
                 {[...inTransit].sort((a, b) => a.tracking_number.localeCompare(b.tracking_number)).map(u => (
                   <tr key={u.id} style={{borderBottom:'0.5px solid #ddddd5'}}>
-                    <td style={{padding:'8px 16px', fontFamily:'monospace'}}>{u.tracking_number}</td>
+                    <td style={{padding:'8px 16px', fontFamily:'monospace'}}><KitNumberButton unit={u} onOpen={setHistoryId}/></td>
                     <td style={{padding:'8px 16px', color:'#6b6b6b'}}>{u.lot_number}</td>
                   </tr>
                 ))}
@@ -418,7 +422,7 @@ export default function KitsDistributor({ profile }) {
                     <td style={{padding:'10px 16px'}}>
                       <input type="checkbox" checked={selected.has(u.id)} onChange={() => toggleSelect(u.id)}/>
                     </td>
-                    <td style={{padding:'10px 16px', fontWeight:700, fontFamily:'monospace'}}>{u.tracking_number}</td>
+                    <td style={{padding:'10px 16px', fontWeight:700, fontFamily:'monospace'}}><KitNumberButton unit={u} onOpen={setHistoryId}/></td>
                     <td style={{padding:'10px 16px', color:'#6b6b6b'}}>{u.lot_number}</td>
                     <td style={{padding:'10px 16px', color:'#6b6b6b'}}>{new Date(u.received_at).toLocaleDateString('es-AR')}</td>
                     <td style={{padding:'10px 16px'}}>
@@ -466,7 +470,7 @@ export default function KitsDistributor({ profile }) {
             <tbody>
               {assignedOrBeyond.map(u => (
                 <tr key={u.id} style={{borderBottom:'0.5px solid #ddddd5'}}>
-                  <td style={{padding:'10px 16px', fontWeight:700, fontFamily:'monospace'}}>{u.tracking_number}</td>
+                  <td style={{padding:'10px 16px', fontWeight:700, fontFamily:'monospace'}}><KitNumberButton unit={u} onOpen={setHistoryId}/></td>
                   <td style={{padding:'10px 16px', color:'#6b6b6b'}}>{u.lot_number}</td>
                   <td style={{padding:'10px 16px'}}>{applicatorById.get(u.assigned_to_profile_id)?.full_name || '—'}</td>
                   <td style={{padding:'10px 16px'}}>{STATUS_LABEL[u.status] || u.status}</td>

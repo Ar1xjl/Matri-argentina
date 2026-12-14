@@ -4,6 +4,7 @@ import { generateSequence } from '../../lib/sequence'
 import { fetchAllRows } from '../../lib/fetchAll'
 import { normalizeKitCode, kitCodeNumber, KIT_CODE_PREFIX } from '../../lib/kitCode'
 import KitQrScanner from './KitQrScanner'
+import KitHistory, { KitNumberButton } from './KitHistory'
 
 // Fase K-1 (2026-08-11) — FreshInset Global's side of MatriSure Kit
 // stewardship: register brand-new serialized kit units, then release a lot
@@ -25,6 +26,7 @@ const statusLabel = (u) =>
   u.status === 'released' && u.label_version === 'qr' && !u.received_at ? 'En tránsito' : (STATUS_LABEL[u.status] || u.status)
 
 export default function KitsGlobal({ profile }) {
+  const [historyId, setHistoryId] = useState(null) // kit open in the history card (Rule 60)
   const [units, setUnits] = useState([])
   const [orgs, setOrgs] = useState([])
   const [loading, setLoading] = useState(true)
@@ -244,6 +246,8 @@ export default function KitsGlobal({ profile }) {
         🧪 Registrá kits MatriSure nuevos: las tarjetas con QR se dan de alta escaneando la primera de la serie; las viejas sin QR, con su número de tracking. Antes de liberar un lote a un Distribuidor, descartá las unidades que no pasen el control de calidad y confirmá el chequeo — recién ahí se habilita la liberación.
       </div>
 
+      <KitHistory unitId={historyId} onSelect={setHistoryId}/>
+
       {/* Register new units */}
       <div style={{background:'#fff', borderRadius:'12px', border:'0.5px solid #ddddd5', overflow:'hidden', boxShadow:'0 1px 3px rgba(0,0,0,.06)', marginBottom:'16px'}}>
         <div style={{padding:'14px 20px', borderBottom:'0.5px solid #ddddd5'}}>
@@ -401,7 +405,7 @@ export default function KitsGlobal({ profile }) {
                     <td style={{padding:'10px 16px'}}>
                       <input type="checkbox" checked={selected.has(u.id)} onChange={() => toggleSelect(u.id)}/>
                     </td>
-                    <td style={{padding:'10px 16px', fontWeight:700, fontFamily:'monospace'}}>{u.tracking_number}</td>
+                    <td style={{padding:'10px 16px', fontWeight:700, fontFamily:'monospace'}}><KitNumberButton unit={u} onOpen={setHistoryId}/></td>
                     <td style={{padding:'10px 16px', color:'#6b6b6b'}}>{u.lot_number}</td>
                     <td style={{padding:'10px 16px', color:'#6b6b6b'}}>{new Date(u.created_at).toLocaleDateString('es-AR')}</td>
                     <td style={{padding:'10px 16px'}}>
@@ -450,7 +454,7 @@ export default function KitsGlobal({ profile }) {
             <tbody>
               {inCirculation.map(u => (
                 <tr key={u.id} style={{borderBottom:'0.5px solid #ddddd5'}}>
-                  <td style={{padding:'10px 16px', fontWeight:700, fontFamily:'monospace'}}>{u.tracking_number}</td>
+                  <td style={{padding:'10px 16px', fontWeight:700, fontFamily:'monospace'}}><KitNumberButton unit={u} onOpen={setHistoryId}/></td>
                   <td style={{padding:'10px 16px', color:'#6b6b6b'}}>{u.lot_number}</td>
                   <td style={{padding:'10px 16px'}}>{orgById.get(u.org_id)?.name || '—'}</td>
                   <td style={{padding:'10px 16px'}}>{statusLabel(u)}</td>

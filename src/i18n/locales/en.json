@@ -692,5 +692,46 @@
     "useManual": "Use this code",
     "cancel": "Cancel",
     "read": "Code read"
+  },
+  "kitHistory": {
+    "title": "🔎 Kit history",
+    "subtitle": "Scan a card, or tap a kit number in the tables, to see its full route.",
+    "scanButton": "Scan or type a code",
+    "scanTitle": "Scan the card you want to look up",
+    "loading": "Searching…",
+    "open": "See this kit's history",
+    "close": "Close",
+    "notFound": "We couldn't find code {{code}} among your kits. Check that it was read correctly.",
+    "notVisible": "This kit could not be found.",
+    "empty": "This kit has no movements yet.",
+    "lot": "Lot",
+    "status": "Status",
+    "where": "Where it is",
+    "registeredOn": "Registered on",
+    "card": "Card",
+    "cardQr": "With QR",
+    "cardLegacy": "Old, no QR",
+    "applicator": "Applicator",
+    "assignedTo": "To {{name}}",
+    "reason": "Reason: {{reason}}",
+    "statuses": {
+      "registered": "In stock (FreshInset)",
+      "inTransit": "In transit",
+      "released": "In Distributor stock",
+      "assigned": "Assigned to Applicator",
+      "used": "Used",
+      "destroyed": "Discarded"
+    },
+    "events": {
+      "registered": "Registered",
+      "released": "Sent to the Distributor",
+      "forwarded": "Forwarded",
+      "received": "Received",
+      "assigned": "Assigned to an Applicator",
+      "used": "Used in an application",
+      "destroyed": "Discarded",
+      "scanUse": "Scanned when starting an application",
+      "scanLookup": "Card looked up"
+    }
   }
 }

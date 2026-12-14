@@ -692,5 +692,46 @@
     "useManual": "Usar este código",
     "cancel": "Cancelar",
     "read": "Código lido"
+  },
+  "kitHistory": {
+    "title": "🔎 Histórico de um kit",
+    "subtitle": "Escaneie um cartão, ou toque no número de um kit nas tabelas, para ver todo o seu percurso.",
+    "scanButton": "Escanear ou digitar código",
+    "scanTitle": "Escaneie o cartão que você quer consultar",
+    "loading": "Buscando…",
+    "open": "Ver histórico deste kit",
+    "close": "Fechar",
+    "notFound": "Não encontramos o código {{code}} entre os seus kits. Confira se foi lido corretamente.",
+    "notVisible": "Não foi possível encontrar este kit.",
+    "empty": "Este kit ainda não tem movimentações.",
+    "lot": "Lote",
+    "status": "Status",
+    "where": "Onde está",
+    "registeredOn": "Cadastrado em",
+    "card": "Cartão",
+    "cardQr": "Com QR",
+    "cardLegacy": "Antigo, sem QR",
+    "applicator": "Aplicador",
+    "assignedTo": "Para {{name}}",
+    "reason": "Motivo: {{reason}}",
+    "statuses": {
+      "registered": "Em estoque (FreshInset)",
+      "inTransit": "Em trânsito",
+      "released": "Em estoque do Distribuidor",
+      "assigned": "Atribuído ao Aplicador",
+      "used": "Usado",
+      "destroyed": "Descartado"
+    },
+    "events": {
+      "registered": "Cadastrado",
+      "released": "Enviado ao Distribuidor",
+      "forwarded": "Reenviado",
+      "received": "Recebido",
+      "assigned": "Atribuído a um Aplicador",
+      "used": "Usado em uma aplicação",
+      "destroyed": "Descartado",
+      "scanUse": "Escaneado ao iniciar uma aplicação",
+      "scanLookup": "Cartão consultado"
+    }
   }
 }
