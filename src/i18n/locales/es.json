@@ -733,5 +733,11 @@
       "scanUse": "Escaneado al iniciar una aplicación",
       "scanLookup": "Tarjeta consultada"
     }
+  },
+  "updateNotice": {
+    "title": "Hay una versión nueva del Portal",
+    "hint": "Terminá lo que estés haciendo y actualizá para ver los cambios.",
+    "reload": "Actualizar",
+    "later": "Más tarde"
   }
 }

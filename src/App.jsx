@@ -3,6 +3,7 @@ import Landing from './components/Landing/Landing'
 import Portal from './components/Portal/Portal'
 import AuthModal from './components/Auth/AuthModal'
 import ResetPassword from './components/Auth/ResetPassword'
+import UpdateNotice from './components/Shared/UpdateNotice'
 import { supabase } from './lib/supabaseClient'
 import './index.css'
 
@@ -85,6 +86,7 @@ export default function App() {
     <>
       {!session && <Landing onOpenModal={openModal} />}
       {session  && <Portal onSignOut={handleSignOut} />}
+      <UpdateNotice />
 
       {inviteRedeemError && (
         <div style={{

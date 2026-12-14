@@ -733,5 +733,11 @@
       "scanUse": "Scanned when starting an application",
       "scanLookup": "Card looked up"
     }
+  },
+  "updateNotice": {
+    "title": "A new version of the Portal is available",
+    "hint": "Finish what you're doing, then update to see the changes.",
+    "reload": "Update",
+    "later": "Later"
   }
 }

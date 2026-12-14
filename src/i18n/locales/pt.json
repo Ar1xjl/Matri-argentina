@@ -733,5 +733,11 @@
       "scanUse": "Escaneado ao iniciar uma aplicação",
       "scanLookup": "Cartão consultado"
     }
+  },
+  "updateNotice": {
+    "title": "Há uma nova versão do Portal",
+    "hint": "Termine o que estiver fazendo e atualize para ver as mudanças.",
+    "reload": "Atualizar",
+    "later": "Mais tarde"
   }
 }
