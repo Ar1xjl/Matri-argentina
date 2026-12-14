@@ -18,6 +18,11 @@ import KitHistory, { KitNumberButton } from './KitHistory'
 // arrived (correlative codes). Fewer than released = partial receipt, the
 // rest stays in transit. Applies to QR and old cards alike in this screen
 // (old cards: type the first tracking number in the scanner's manual box).
+//
+// Rule 61 (2026-12-14): the same checklist form also delivers kits to a
+// Customer that applies on its own. The kit moves to that Customer's org as
+// company stock (no person assigned) and keeps showing here, since this
+// screen reads the whole subtree.
 
 const CHECKLIST_ITEMS = [
   { key: 'training_completed',         label: 'Protocolo y capacitación en manejo de calidad de MatriSure realizada.' },
@@ -36,12 +41,14 @@ export default function KitsDistributor({ profile }) {
   const [historyId, setHistoryId] = useState(null) // kit open in the history card (Rule 60)
   const [units, setUnits] = useState([])
   const [members, setMembers] = useState([])
+  const [customers, setCustomers] = useState([])
   const [loading, setLoading] = useState(true)
 
   const [selected, setSelected] = useState(new Set())
   const [assignQty, setAssignQty] = useState('')
-  const [showAssignForm, setShowAssignForm] = useState(false)
-  const [targetApplicatorId, setTargetApplicatorId] = useState('')
+  const [assignKind, setAssignKind] = useState(null) // null (closed) | 'applicator' | 'customer'
+  const [targetId, setTargetId] = useState('')
+  const [assignOk, setAssignOk] = useState('')
   const [checklist, setChecklist] = useState(EMPTY_CHECKLIST)
   const [assignError, setAssignError] = useState('')
   const [assignSaving, setAssignSaving] = useState(false)
@@ -73,12 +80,14 @@ export default function KitsDistributor({ profile }) {
   // read, but a real Distributor accumulates one row per physical kit over
   // time too. See src/lib/fetchAll.js.
   const reload = async () => {
-    const [{ data: unitsData }, { data: membersData }] = await Promise.all([
-      fetchAllRows(() => supabase.from('kit_units').select('*').eq('org_id', orgId).order('created_at', { ascending: true })),
+    const [{ data: unitsData }, { data: membersData }, { data: customersData }] = await Promise.all([
+      fetchAllRows(() => supabase.from('kit_units').select('*').order('created_at', { ascending: true })),
       supabase.from('profiles').select('*, user_roles(role)').eq('org_id', orgId),
+      supabase.from('organizations').select('id, name').eq('org_type', 'customer').order('name'),
     ])
     setUnits(unitsData || [])
     setMembers(membersData || [])
+    setCustomers(customersData || [])
     setLoading(false)
   }
 
@@ -87,11 +96,13 @@ export default function KitsDistributor({ profile }) {
   useEffect(() => {
     if (!orgId) return
     Promise.all([
-      fetchAllRows(() => supabase.from('kit_units').select('*').eq('org_id', orgId).order('created_at', { ascending: true })),
+      fetchAllRows(() => supabase.from('kit_units').select('*').order('created_at', { ascending: true })),
       supabase.from('profiles').select('*, user_roles(role)').eq('org_id', orgId),
-    ]).then(([{ data: unitsData }, { data: membersData }]) => {
+      supabase.from('organizations').select('id, name').eq('org_type', 'customer').order('name'),
+    ]).then(([{ data: unitsData }, { data: membersData }, { data: customersData }]) => {
       setUnits(unitsData || [])
       setMembers(membersData || [])
+      setCustomers(customersData || [])
       setLoading(false)
     })
   }, [orgId])
@@ -99,10 +110,13 @@ export default function KitsDistributor({ profile }) {
   const applicators = members.filter(m => rolesOf(m).includes('operator')).sort((a, b) => (a.full_name || '').localeCompare(b.full_name || ''))
   const applicatorById = new Map(members.map(m => [m.id, m]))
   // Oldest-received first — same FIFO principle as Global's release screen.
-  const inTransit = units.filter(u => u.status === 'released' && !u.received_at)
-  const unassigned = units.filter(u => u.status === 'released' && u.received_at)
+  const inTransit = units.filter(u => u.org_id === orgId && u.status === 'released' && !u.received_at)
+  const unassigned = units.filter(u => u.org_id === orgId && u.status === 'released' && u.received_at)
     .sort((a, b) => new Date(a.received_at) - new Date(b.received_at))
   const assignedOrBeyond = units.filter(u => u.status !== 'released')
+  const customerById = new Map(customers.map(c => [c.id, c]))
+  const atCustomer = (u) => u.status === 'assigned' && customerById.has(u.org_id)
+  const holderName = (u) => customerById.get(u.org_id)?.name || applicatorById.get(u.assigned_to_profile_id)?.full_name || '—'
 
   const toggleSelect = (id) => {
     setSelected(prev => {
@@ -122,24 +136,26 @@ export default function KitsDistributor({ profile }) {
   const checklistComplete = CHECKLIST_ITEMS.every(i => checklist[i.key])
   const toggleChecklistItem = (key) => setChecklist(prev => ({ ...prev, [key]: !prev[key] }))
 
-  const openAssignForm = () => {
+  const openAssignForm = (kind) => {
     setBulkDestroyOpen(false)
     setChecklist(EMPTY_CHECKLIST)
-    setTargetApplicatorId('')
+    setTargetId('')
     setAssignError('')
-    setShowAssignForm(true)
+    setAssignOk('')
+    setAssignKind(kind)
   }
 
   const handleAssign = async () => {
     setAssignError('')
-    if (selected.size === 0) { setAssignError('Elegí al menos un kit para asignar.'); return }
-    if (!targetApplicatorId) { setAssignError('Elegí a qué Aplicador se lo asignás.'); return }
-    if (!checklistComplete) { setAssignError('Completá el checklist antes de asignar.'); return }
+    const toCustomer = assignKind === 'customer'
+    if (selected.size === 0) { setAssignError('Elegí al menos un kit.'); return }
+    if (!targetId) { setAssignError(toCustomer ? 'Elegí a qué Cliente se los entregás.' : 'Elegí a qué Aplicador se lo asignás.'); return }
+    if (!checklistComplete) { setAssignError('Completá el checklist antes de confirmar.'); return }
     setAssignSaving(true)
 
-    const { error } = await supabase.rpc('assign_kit_units', {
+    const { error } = await supabase.rpc(toCustomer ? 'deliver_kit_units_to_customer' : 'assign_kit_units', {
       p_unit_ids: [...selected],
-      p_applicator_profile_id: targetApplicatorId,
+      ...(toCustomer ? { p_customer_org_id: targetId } : { p_applicator_profile_id: targetId }),
       p_checklist_training_completed: checklist.training_completed,
       p_checklist_kept_vacuum_sealed: checklist.kept_vacuum_sealed,
       p_checklist_refrigerated_2_6c: checklist.refrigerated_2_6c,
@@ -149,9 +165,11 @@ export default function KitsDistributor({ profile }) {
 
     setAssignSaving(false)
     if (error) { setAssignError(error.message); return }
+    const targetName = toCustomer ? customerById.get(targetId)?.name : applicatorById.get(targetId)?.full_name
+    setAssignOk(`${toCustomer ? 'Entregaste' : 'Asignaste'} ${selected.size} kit${selected.size === 1 ? '' : 's'} a ${targetName}.`)
     setSelected(new Set())
     setAssignQty('')
-    setShowAssignForm(false)
+    setAssignKind(null)
     await reload()
   }
 
@@ -199,7 +217,7 @@ export default function KitsDistributor({ profile }) {
   }
 
   const openDestroy = (unitId) => { setBulkDestroyOpen(false); setDestroyingId(unitId); setDestroyReason(''); setDestroyError('') }
-  const openBulkDestroy = () => { setDestroyingId(null); setShowAssignForm(false); setBulkDestroyOpen(true); setDestroyReason(''); setDestroyError('') }
+  const openBulkDestroy = () => { setDestroyingId(null); setAssignKind(null); setBulkDestroyOpen(true); setDestroyReason(''); setDestroyError('') }
 
   // Single and bulk discard share this; chunked, and logged as a movement
   // so the discard shows up in each kit's history.
@@ -213,13 +231,18 @@ export default function KitsDistributor({ profile }) {
     const now = new Date().toISOString()
     for (let i = 0; i < ids.length; i += 200) {
       const chunk = ids.slice(i, i + 200)
-      const { error } = await supabase.from('kit_units').update({
+      const { data: done, error } = await supabase.from('kit_units').update({
         status: 'destroyed', destroyed_at: now, destroyed_by: profile.id, destroyed_reason: reason,
-      }).in('id', chunk)
+      }).in('id', chunk).select('id')
       if (error) { setDestroySaving(false); setDestroyError(error.message); await reload(); return }
-      await supabase.from('kit_unit_movements').insert(chunk.map(id => ({
+      // RLS silently skips kits that are no longer stock (0042).
+      if (done.length > 0) await supabase.from('kit_unit_movements').insert(done.map(({ id }) => ({
         kit_unit_id: id, action: 'destroyed', from_org_id: orgId, to_org_id: orgId, moved_by: profile.id, notes: reason,
       })))
+      if (done.length < chunk.length) {
+        setDestroySaving(false); setSelected(new Set())
+        setDestroyError('Algunos kits ya no estaban disponibles para descartar. La lista se actualizó: revisala.'); await reload(); return
+      }
     }
     setDestroySaving(false)
     setDestroyingId(null)
@@ -233,7 +256,7 @@ export default function KitsDistributor({ profile }) {
   return (
     <div>
       <div className="alert info" style={{marginBottom:'16px'}}>
-        🧪 Los kits que FreshInset te envía aparecen primero <strong>En tránsito</strong>. Cuando llega la caja, escaneá la primera tarjeta e indicá cuántas llegaron: pasan a tu stock. Después asignalos a un Aplicador, o descartalos si llegaron en mal estado.
+        <span>🧪 Los kits que FreshInset te envía aparecen primero <strong>En tránsito</strong>. Cuando llega la caja, escaneá la primera tarjeta e indicá cuántas llegaron: pasan a tu stock. Después asignalos a un Aplicador, entregalos a un Cliente que aplica por su cuenta, o descartalos si llegaron en mal estado.</span>
       </div>
 
       <KitHistory unitId={historyId} onSelect={setHistoryId}/>
@@ -307,11 +330,12 @@ export default function KitsDistributor({ profile }) {
       )}
 
       {/* Fase K-2e (2026-08-11) — same stat-card style as the rest of the portal's dashboards */}
-      <div className="responsive-grid" style={{display:'grid', gridTemplateColumns:'repeat(5,1fr)', gap:'14px', marginBottom:'16px'}}>
+      <div className="responsive-grid" style={{display:'grid', gridTemplateColumns:'repeat(6,1fr)', gap:'14px', marginBottom:'16px'}}>
         {[
           { icon:'🚚', label:'En tránsito', value: inTransit.length, bg:'#fff4e0' },
           { icon:'📦', label:'Sin asignar', value: unassigned.length, bg:'#e8f4fc' },
-          { icon:'👷', label:'Asignados',   value: units.filter(u => u.status === 'assigned').length,  bg:'#eaf7ee' },
+          { icon:'👷', label:'Con Aplicadores', value: units.filter(u => u.status === 'assigned' && !atCustomer(u)).length, bg:'#eaf7ee' },
+          { icon:'🏭', label:'En Clientes', value: units.filter(atCustomer).length, bg:'#e8f4fc' },
           { icon:'📸', label:'Usados',      value: units.filter(u => u.status === 'used').length,      bg:'#f0f7e0' },
           { icon:'🗑️', label:'Descartados', value: units.filter(u => u.status === 'destroyed').length, bg:'#fdeaea' },
         ].map((s,i) => (
@@ -329,6 +353,7 @@ export default function KitsDistributor({ profile }) {
         <div style={{padding:'14px 20px', borderBottom:'0.5px solid #ddddd5'}}>
           <span style={{fontSize:'15px', fontWeight:700, color:'#0b4358'}}>Sin asignar — {unassigned.length} kit{unassigned.length === 1 ? '' : 's'}</span>
         </div>
+        {assignOk && <div style={{margin:'12px 20px', padding:'10px 12px', borderRadius:'8px', color:'#1f6b35', fontSize:'12px', background:'#eaf7ee'}}>✅ {assignOk}</div>}
 
         {unassigned.length === 0 ? (
           <div style={{padding:'30px', textAlign:'center', color:'#888', fontSize:'13px'}}>
@@ -342,8 +367,12 @@ export default function KitsDistributor({ profile }) {
               <button className="btn-secondary btn-sm" disabled={!assignQty} onClick={selectFifo}>
                 Seleccionar los más antiguos
               </button>
-              <button className="btn-lime btn-sm" disabled={selected.size === 0} onClick={openAssignForm}>
+              <button className="btn-lime btn-sm" disabled={selected.size === 0} onClick={() => openAssignForm('applicator')}>
                 Asignar a Aplicador ({selected.size})
+              </button>
+              <button className="btn-lime btn-sm" disabled={selected.size === 0 || customers.length === 0} onClick={() => openAssignForm('customer')}
+                title="Para Clientes que aplican por su cuenta">
+                Entregar a Cliente ({selected.size})
               </button>
               <button className="btn-secondary btn-sm" disabled={selected.size === 0} onClick={openBulkDestroy}>
                 🗑️ Descartar seleccionados ({selected.size})
@@ -367,20 +396,23 @@ export default function KitsDistributor({ profile }) {
             )}
 
             {/* Assign form — right under the toolbar so it's never hidden below a long table */}
-            {showAssignForm && (
+            {assignKind && (
               <div style={{borderBottom:'0.5px solid #ddddd5', background:'#f0f7ff'}}>
                 <div style={{padding:'14px 20px 0'}}>
-                  <span style={{fontSize:'14px', fontWeight:700, color:'#0b4358'}}>Asignar {selected.size} kit{selected.size === 1 ? '' : 's'} a un Aplicador</span>
+                  <span style={{fontSize:'14px', fontWeight:700, color:'#0b4358'}}>{assignKind === 'customer' ? 'Entregar' : 'Asignar'} {selected.size} kit{selected.size === 1 ? '' : 's'} a un {assignKind === 'customer' ? 'Cliente' : 'Aplicador'}</span>
+                  {assignKind === 'customer' && <div style={{fontSize:'12px', color:'#6b6b6b', marginTop:'2px'}}>Los va a poder usar cualquier persona de ese Cliente. No hace falta que confirme la recepción.</div>}
                 </div>
 
                 {assignError && <div style={{margin:'10px 20px 0', padding:'8px 12px', color:'#8b2020', fontSize:'12px', background:'#fdeaea', borderRadius:'6px'}}>⚠️ {assignError}</div>}
 
                 <div style={{padding:'14px 20px 0'}}>
-                  <label style={{display:'block', fontSize:'11px', color:'#888', marginBottom:'4px'}}>Aplicador</label>
-                  <select value={targetApplicatorId} onChange={e => setTargetApplicatorId(e.target.value)}
+                  <label style={{display:'block', fontSize:'11px', color:'#888', marginBottom:'4px'}}>{assignKind === 'customer' ? 'Cliente' : 'Aplicador'}</label>
+                  <select value={targetId} onChange={e => setTargetId(e.target.value)}
                     style={{padding:'8px 10px', borderRadius:'7px', border:'1.5px solid #dde0d5', fontSize:'13px', minWidth:'240px'}}>
                     <option value="">Elegir…</option>
-                    {applicators.map(a => <option key={a.id} value={a.id}>{a.full_name || a.id}</option>)}
+                    {assignKind === 'customer'
+                      ? customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)
+                      : applicators.map(a => <option key={a.id} value={a.id}>{a.full_name || a.id}</option>)}
                   </select>
                 </div>
 
@@ -395,10 +427,10 @@ export default function KitsDistributor({ profile }) {
                     </label>
                   ))}
                   <div style={{display:'flex', gap:'8px', marginTop:'6px'}}>
-                    <button className="btn-primary btn-sm" disabled={assignSaving || !checklistComplete || !targetApplicatorId} onClick={handleAssign} style={{opacity: (!checklistComplete || !targetApplicatorId) ? .5 : 1}}>
-                      {assignSaving ? 'Asignando…' : 'Confirmar asignación'}
+                    <button className="btn-primary btn-sm" disabled={assignSaving || !checklistComplete || !targetId} onClick={handleAssign} style={{opacity: (!checklistComplete || !targetId) ? .5 : 1}}>
+                      {assignSaving ? 'Guardando…' : assignKind === 'customer' ? 'Confirmar entrega' : 'Confirmar asignación'}
                     </button>
-                    <button className="btn-secondary btn-sm" onClick={() => setShowAssignForm(false)}>Cancelar</button>
+                    <button className="btn-secondary btn-sm" onClick={() => setAssignKind(null)}>Cancelar</button>
                   </div>
                 </div>
               </div>
@@ -457,12 +489,12 @@ export default function KitsDistributor({ profile }) {
       {assignedOrBeyond.length > 0 && (
         <div style={{background:'#fff', borderRadius:'12px', border:'0.5px solid #ddddd5', overflow:'hidden', boxShadow:'0 1px 3px rgba(0,0,0,.06)'}}>
           <div style={{padding:'14px 20px', borderBottom:'0.5px solid #ddddd5'}}>
-            <span style={{fontSize:'15px', fontWeight:700, color:'#0b4358'}}>Asignados / usados / descartados — {assignedOrBeyond.length} kit{assignedOrBeyond.length === 1 ? '' : 's'}</span>
+            <span style={{fontSize:'15px', fontWeight:700, color:'#0b4358'}}>Entregados / usados / descartados — {assignedOrBeyond.length} kit{assignedOrBeyond.length === 1 ? '' : 's'}</span>
           </div>
           <div className="table-scroll"><table style={{width:'100%', borderCollapse:'collapse', fontSize:'13px'}}>
             <thead>
               <tr>
-                {['Tracking', 'Lote', 'Aplicador', 'Estado'].map(h => (
+                {['Tracking', 'Lote', 'Aplicador / Cliente', 'Estado'].map(h => (
                   <th key={h} style={{fontSize:'11px', fontWeight:700, color:'#6b6b6b', textTransform:'uppercase', letterSpacing:'.06em', padding:'10px 16px', textAlign:'left', borderBottom:'0.5px solid #ddddd5', background:'#f5f5ee'}}>{h}</th>
                 ))}
               </tr>
@@ -472,8 +504,8 @@ export default function KitsDistributor({ profile }) {
                 <tr key={u.id} style={{borderBottom:'0.5px solid #ddddd5'}}>
                   <td style={{padding:'10px 16px', fontWeight:700, fontFamily:'monospace'}}><KitNumberButton unit={u} onOpen={setHistoryId}/></td>
                   <td style={{padding:'10px 16px', color:'#6b6b6b'}}>{u.lot_number}</td>
-                  <td style={{padding:'10px 16px'}}>{applicatorById.get(u.assigned_to_profile_id)?.full_name || '—'}</td>
-                  <td style={{padding:'10px 16px'}}>{STATUS_LABEL[u.status] || u.status}</td>
+                  <td style={{padding:'10px 16px'}}>{holderName(u)}</td>
+                  <td style={{padding:'10px 16px'}}>{atCustomer(u) ? 'En el Cliente' : STATUS_LABEL[u.status] || u.status}</td>
                 </tr>
               ))}
             </tbody>

@@ -433,6 +433,7 @@
       "discardReasonRequired": "Contá brevemente qué encontraste mal con el kit.",
       "confirmDiscard": "Confirmar descarte",
       "browseTitle": "Tus kits disponibles",
+      "skip": "Seguir sin registrar un kit",
       "scanButton": "Escanear el kit",
       "scanTitle": "Escaneá el QR de la tarjeta que vas a usar",
       "scanOk": "Kit {{tracking}} listo para usar.",
@@ -718,6 +719,7 @@
       "registered": "En stock (FreshInset)",
       "inTransit": "En tránsito",
       "released": "En stock del Distribuidor",
+      "atCustomer": "Entregado al Cliente",
       "assigned": "Asignado a Aplicador",
       "used": "Usado",
       "destroyed": "Descartado"
@@ -725,7 +727,8 @@
     "events": {
       "registered": "Dado de alta",
       "released": "Enviado al Distribuidor",
-      "forwarded": "Reenviado",
+      "forwarded": "Entregado al Cliente",
+      "returned": "Devuelto al stock",
       "received": "Recibido",
       "assigned": "Asignado a un Aplicador",
       "used": "Usado en una aplicación",

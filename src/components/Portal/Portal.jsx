@@ -83,12 +83,14 @@ export default function Portal({ onSignOut }) {
     setTreatments(data)
   }, [])
 
-  // Empty for a self-applying Customer (never had a kit_units row) — that's
-  // exactly what makes AppLog.jsx's kit-picker step stay invisible for them.
+  // A Customer reads its company's kits (Rule 61 — delivered to the org, not to
+  // a person); everyone else reads the ones assigned to them. Empty = AppLog's
+  // kit step stays invisible.
   // fetchAllRows here too: bounded to one profile so lower risk in practice,
   // but cheap to make consistent with every other kit_units read.
-  const loadMyKitUnits = useCallback(async (profileId) => {
-    const { data, error } = await fetchAllRows(() => supabase.from('kit_units').select('*').eq('assigned_to_profile_id', profileId))
+  const loadMyKitUnits = useCallback(async (p) => {
+    const [column, value] = p.organizations?.org_type === 'customer' ? ['org_id', p.org_id] : ['assigned_to_profile_id', p.id]
+    const { data, error } = await fetchAllRows(() => supabase.from('kit_units').select('*').eq(column, value))
     if (error) { console.error(error); return }
     setMyKitUnits(data || [])
   }, [])
@@ -222,7 +224,7 @@ export default function Portal({ onSignOut }) {
 
       await loadTreatments()
       await loadSeasonPlans(profileData.org_id, profileData.id)
-      await loadMyKitUnits(profileData.id)
+      await loadMyKitUnits(profileData)
       setLoading(false)
     })()
   }, [loadTreatments, loadSeasonPlans, loadMyKitUnits])
@@ -762,7 +764,7 @@ export default function Portal({ onSignOut }) {
   const useKitUnit = async (unitId, treatmentId) => {
     const { error } = await supabase.rpc('use_kit_unit', { p_unit_id: unitId, p_treatment_id: treatmentId })
     if (error) { console.error('[useKitUnit]', error); return { error: error.message } }
-    await loadMyKitUnits(profile.id)
+    await loadMyKitUnits(profile)
     return { error: null }
   }
 
@@ -783,7 +785,7 @@ export default function Portal({ onSignOut }) {
   const discardKitUnit = async (unitId, reason) => {
     const { error } = await supabase.rpc('discard_kit_unit', { p_unit_id: unitId, p_reason: reason })
     if (error) { console.error('[discardKitUnit]', error); return { error: error.message } }
-    await loadMyKitUnits(profile.id)
+    await loadMyKitUnits(profile)
     return { error: null }
   }
 
@@ -906,7 +908,7 @@ export default function Portal({ onSignOut }) {
                       onSelectPlan={selectSeasonPlan} onCreatePlan={createSeasonPlan} />,
     generators: <Generators orgId={profile?.org_id} seasonPlanLines={activePlanLines} coldRooms={coldRooms} profile={profile} />,
     documents:  <Documents profile={profile} myRoles={myRoles} />,
-    applog:     <AppLog treatments={treatments} operatorName={profile?.full_name} onStartApplication={startApplication} onFinishApplication={finishApplication} onSubmitMatriSure={submitMatriSure} onGetPhotoUrl={getMatriSurePhotoUrl} myKitUnits={myKitUnits} onUseKit={useKitUnit} onDiscardKit={discardKitUnit} onScanKit={scanKitCode} />,
+    applog:     <AppLog kitOptional treatments={treatments} operatorName={profile?.full_name} onStartApplication={startApplication} onFinishApplication={finishApplication} onSubmitMatriSure={submitMatriSure} onGetPhotoUrl={getMatriSurePhotoUrl} myKitUnits={myKitUnits} onUseKit={useKitUnit} onDiscardKit={discardKitUnit} onScanKit={scanKitCode} />,
     myapplications: <AppLog treatments={myAssignedApplications} operatorName={profile?.full_name} onStartApplication={startApplication} onFinishApplication={finishApplication} onSubmitMatriSure={submitMatriSure} onGetPhotoUrl={getMatriSurePhotoUrl} myKitUnits={myKitUnits} onUseKit={useKitUnit} onDiscardKit={discardKitUnit} onScanKit={scanKitCode} />,
     wassington: <Wassington treatments={treatments} onApprove={approveTreatment} onReject={rejectTreatment} onGetPhotoUrl={getMatriSurePhotoUrl} onResolveMatriSure={resolveMatriSureReview} profile={profile} myRoles={myRoles} onSaveFirmnessEvaluation={submitFirmnessEvaluation} onGetFirmnessPdfUrl={getFirmnessEvaluationPdfUrl} onFetchExpiredLots={fetchExpiredLots} onAssignApplicator={assignTreatmentApplicator} />,
     users:      <Users profile={profile} />,

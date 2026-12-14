@@ -12,7 +12,7 @@ import { pouchBreakdownDisplay } from '../../lib/dosing'
 import { exportToExcel } from '../../lib/tableTools'
 import { formatDate } from '../../lib/formatters'
 
-export default function AppLog({ treatments = [], operatorName, onStartApplication, onFinishApplication, onSubmitMatriSure, onGetPhotoUrl, myKitUnits = [], onUseKit, onDiscardKit, onScanKit }) {
+export default function AppLog({ treatments = [], operatorName, onStartApplication, onFinishApplication, onSubmitMatriSure, onGetPhotoUrl, myKitUnits = [], onUseKit, onDiscardKit, onScanKit, kitOptional = false }) {
   const { t } = useTranslation()
 
   // "En curso" isn't a stored status (see Portal.jsx's startApplication/
@@ -45,9 +45,8 @@ export default function AppLog({ treatments = [], operatorName, onStartApplicati
   const [pendingTime, setPendingTime] = useState(null) // { startTime } or { endTime } while walking to the photo step
   // Fase K-2d (2026-08-11), moved to the Inicio step 2026-08-25 (backport
   // from DECCO-MatriSure's own Fase 7) — which kit_units row this
-  // application will use, only relevant to a Distributor-dispatched
-  // Aplicador (myKitUnits stays empty for a self-applying Customer, so the
-  // whole 'choosekit' step just doesn't appear for them). Chosen at Start,
+  // application will use: the Aplicador's own kits, or the Customer's company
+  // stock (Rule 61). Chosen at Start,
   // locked in via onUseKit the moment the Start photo actually saves — see
   // handleStartPhoto — so a cancelled camera step never leaves a kit
   // wrongly marked used.
@@ -81,14 +80,17 @@ export default function AppLog({ treatments = [], operatorName, onStartApplicati
 
   // Fase K backport (2026-08-25) — a kit-using Aplicador (myKitUnits ever
   // non-empty) picks/commits their kit right here, before the Start photo;
-  // a self-applying Customer (myKitUnits always empty) skips straight to
-  // the camera exactly as before.
+  // someone who never had kits skips straight to the camera. kitOptional
+  // (Customers, Rule 61): running out of registered kits must never block an
+  // application, so the step only shows while there are kits left, and it can
+  // be skipped.
   const handleStartTime = ({ startTime }) => {
     setPendingTime({ startTime })
     setSelectedKitId('')
     setKitScanMsg(null)
-    setKitScanning(myKitUnits.some(k => k.status === 'assigned'))
-    setView(myKitUnits.length > 0 ? 'choosekit' : 'applystart')
+    const hasAvailable = myKitUnits.some(k => k.status === 'assigned')
+    setKitScanning(hasAvailable)
+    setView((kitOptional ? hasAvailable : myKitUnits.length > 0) ? 'choosekit' : 'applystart')
   }
   const handleEndTime   = ({ endTime })   => { setPendingTime({ endTime });   setView('applyend') }
 
@@ -276,10 +278,13 @@ export default function AppLog({ treatments = [], operatorName, onStartApplicati
               {availableKits.map(k => renderKitRow(k, { selectable: true }))}
             </div>
           )}
-          <div style={{display:'flex', gap:'8px'}}>
+          <div style={{display:'flex', flexWrap:'wrap', gap:'8px'}}>
             <button className="btn-primary" disabled={availableKits.length === 0 || !selectedKitId} onClick={() => setView('applystart')}>
               {t('appLog.chooseKit.continue')}
             </button>
+            {kitOptional && (
+              <button className="btn-secondary" onClick={() => { setSelectedKitId(''); setView('applystart') }}>{t('appLog.chooseKit.skip')}</button>
+            )}
             <button className="btn-secondary" onClick={cancelFlow}>{t('common.cancel')}</button>
           </div>
         </div>

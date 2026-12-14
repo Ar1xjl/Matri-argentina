@@ -433,6 +433,7 @@
       "discardReasonRequired": "Briefly say what was wrong with the kit.",
       "confirmDiscard": "Confirm discard",
       "browseTitle": "Your available kits",
+      "skip": "Continue without registering a kit",
       "scanButton": "Scan the kit",
       "scanTitle": "Scan the QR on the card you're going to use",
       "scanOk": "Kit {{tracking}} ready to use.",
@@ -718,6 +719,7 @@
       "registered": "In stock (FreshInset)",
       "inTransit": "In transit",
       "released": "In Distributor stock",
+      "atCustomer": "Delivered to the Customer",
       "assigned": "Assigned to Applicator",
       "used": "Used",
       "destroyed": "Discarded"
@@ -725,7 +727,8 @@
     "events": {
       "registered": "Registered",
       "released": "Sent to the Distributor",
-      "forwarded": "Forwarded",
+      "forwarded": "Delivered to the Customer",
+      "returned": "Returned to stock",
       "received": "Received",
       "assigned": "Assigned to an Applicator",
       "used": "Used in an application",

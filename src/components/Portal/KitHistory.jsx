@@ -16,7 +16,7 @@ import KitQrScanner from './KitQrScanner'
 
 const ICON = {
   registered: '🆕', released: '📤', forwarded: '➡️', received: '📥',
-  assigned: '👤', used: '✅', destroyed: '🗑️', scanUse: '📷', scanLookup: '🔍',
+  assigned: '👤', used: '✅', destroyed: '🗑️', returned: '↩️', scanUse: '📷', scanLookup: '🔍',
 }
 
 const unique = (ids) => [...new Set(ids.filter(Boolean))]
@@ -117,7 +117,7 @@ function Timeline({ unitId, onClose }) {
   const inTransit = kit.status === 'released' && !kit.received_at
   const facts = [
     [t('kitHistory.lot'), kit.lot_number],
-    [t('kitHistory.status'), t(`kitHistory.statuses.${inTransit ? 'inTransit' : kit.status}`)],
+    [t('kitHistory.status'), t(`kitHistory.statuses.${inTransit ? 'inTransit' : kit.status === 'assigned' && !holder ? 'atCustomer' : kit.status}`)],
     [t('kitHistory.where'), orgName(kit.org_id)],
     [t('kitHistory.registeredOn'), formatDate(kit.created_at)],
     [t('kitHistory.card'), t(kit.label_version === 'qr' ? 'kitHistory.cardQr' : 'kitHistory.cardLegacy')],

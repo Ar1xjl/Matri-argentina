@@ -23,6 +23,7 @@ const STATUS_LABEL = {
 
 // A QR kit released to a Distributor but not yet received there (Rule 60).
 const statusLabel = (u) =>
+  u.status === 'assigned' && !u.assigned_to_profile_id ? 'Entregado al Cliente' :
   u.status === 'released' && u.label_version === 'qr' && !u.received_at ? 'En tránsito' : (STATUS_LABEL[u.status] || u.status)
 
 export default function KitsGlobal({ profile }) {
@@ -212,13 +213,15 @@ export default function KitsGlobal({ profile }) {
     const now = new Date().toISOString()
     for (let i = 0; i < ids.length; i += 200) {
       const chunk = ids.slice(i, i + 200)
-      const { error } = await supabase.from('kit_units').update({
+      const { data: done, error } = await supabase.from('kit_units').update({
         status: 'destroyed', destroyed_at: now, destroyed_by: profile.id, destroyed_reason: reason,
-      }).in('id', chunk)
+      }).in('id', chunk).select('id')
       if (error) return error
-      await supabase.from('kit_unit_movements').insert(chunk.map(id => ({
+      // RLS silently skips kits that are no longer stock (0042).
+      if (done.length > 0) await supabase.from('kit_unit_movements').insert(done.map(({ id }) => ({
         kit_unit_id: id, action: 'destroyed', from_org_id: orgId, to_org_id: orgId, moved_by: profile.id, notes: reason,
       })))
+      if (done.length < chunk.length) return { message: 'Algunos kits ya no estaban disponibles para descartar. La lista se actualizó: revisala.' }
     }
     return null
   }
