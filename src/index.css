@@ -288,3 +288,11 @@ input, select { font-family: inherit; }
 th:hover > .col-rz-handle::after, .col-rz-handle.active::after { background: #b5cc2e; }
 table.rz-fixed td { overflow: hidden; text-overflow: ellipsis; }
 table.rz-fixed th { overflow: hidden; }
+
+/* Panel de Control tabs: on a phone held upright they don't fit (the last
+   ones were cut off), so they turn into a dropdown. */
+.panel-tabs-select { display: none; }
+@media (max-width: 768px) {
+  .panel-tabs { display: none !important; }
+  .panel-tabs-select { display: block; }
+}

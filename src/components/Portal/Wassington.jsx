@@ -274,8 +274,20 @@ export default function Wassington({ treatments = [], onApprove, onReject, onGet
         />
       )}
 
-      {/* Tab selector */}
-      <div style={{display:'flex', marginBottom:'24px', borderRadius:'10px', overflow:'hidden', border:'0.5px solid #ddddd5', background:'#fff'}}>
+      {/* Tab selector — a dropdown on narrow phones, see .panel-tabs in index.css */}
+      <select
+        className="panel-tabs-select"
+        value={tab}
+        onChange={e => setTab(e.target.value)}
+        style={{
+          width:'100%', marginBottom:'24px', padding:'14px 16px', borderRadius:'10px',
+          border:'0.5px solid #ddddd5', background:'#0b4358', color:'#fff',
+          fontSize:'16px', fontWeight:600, cursor:'pointer'
+        }}
+      >
+        {TABS.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+      </select>
+      <div className="panel-tabs" style={{display:'flex', marginBottom:'24px', borderRadius:'10px', overflow:'hidden', border:'0.5px solid #ddddd5', background:'#fff'}}>
         {TABS.map((t, i) => (
           <button
             key={t.id}
