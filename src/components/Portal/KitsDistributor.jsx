@@ -65,6 +65,13 @@ export default function KitsDistributor({ profile }) {
   const [destroyError, setDestroyError] = useState('')
   const [bulkDestroyOpen, setBulkDestroyOpen] = useState(false)
 
+  const [customerFilter, setCustomerFilter] = useState('')
+  const [returnSelected, setReturnSelected] = useState(new Set())
+  const [returnConfirm, setReturnConfirm] = useState(false)
+  const [returnSaving, setReturnSaving] = useState(false)
+  const [returnError, setReturnError] = useState('')
+  const [returnOk, setReturnOk] = useState('')
+
   const [receiveScanning, setReceiveScanning] = useState(false)
   const [receiveFirst, setReceiveFirst] = useState('')   // normalized first code
   const [receiveRaw, setReceiveRaw] = useState('')       // what the camera/keyboard gave
@@ -113,9 +120,12 @@ export default function KitsDistributor({ profile }) {
   const inTransit = units.filter(u => u.org_id === orgId && u.status === 'released' && !u.received_at)
   const unassigned = units.filter(u => u.org_id === orgId && u.status === 'released' && u.received_at)
     .sort((a, b) => new Date(a.received_at) - new Date(b.received_at))
-  const assignedOrBeyond = units.filter(u => u.status !== 'released')
   const customerById = new Map(customers.map(c => [c.id, c]))
   const atCustomer = (u) => u.status === 'assigned' && customerById.has(u.org_id)
+  const inCustomers = units.filter(atCustomer)
+  const shownInCustomers = customerFilter ? inCustomers.filter(u => u.org_id === customerFilter) : inCustomers
+  const allReturnSelected = shownInCustomers.length > 0 && shownInCustomers.every(u => returnSelected.has(u.id))
+  const assignedOrBeyond = units.filter(u => u.status !== 'released' && !atCustomer(u))
   const holderName = (u) => customerById.get(u.org_id)?.name || applicatorById.get(u.assigned_to_profile_id)?.full_name || '—'
 
   const toggleSelect = (id) => {
@@ -213,6 +223,29 @@ export default function KitsDistributor({ profile }) {
     const left = inTransit.length - data
     setReceiveOk(`Recibiste ${data} kit${data === 1 ? '' : 's'}.` + (left > 0 ? ` Quedan ${left} en tránsito.` : ''))
     setReceiveFirst(''); setReceiveRaw(''); setReceiveQty('')
+    await reload()
+  }
+
+  const toggleReturn = (id) => {
+    setReturnSelected(prev => {
+      const next = new Set(prev)
+      next.has(id) ? next.delete(id) : next.add(id)
+      return next
+    })
+  }
+
+  const handleReturn = async () => {
+    setReturnError('')
+    setReturnSaving(true)
+    const { data, error } = await supabase.rpc('return_kit_units_from_customer', { p_unit_ids: [...returnSelected] })
+    setReturnSaving(false)
+    setReturnConfirm(false)
+    setReturnSelected(new Set())
+    if (error) setReturnError(error.message)
+    else {
+      setReturnOk(`${data} kit${data === 1 ? ' volvió' : 's volvieron'} a tu stock.`)
+      setCustomerFilter('')
+    }
     await reload()
   }
 
@@ -335,7 +368,7 @@ export default function KitsDistributor({ profile }) {
           { icon:'🚚', label:'En tránsito', value: inTransit.length, bg:'#fff4e0' },
           { icon:'📦', label:'Sin asignar', value: unassigned.length, bg:'#e8f4fc' },
           { icon:'👷', label:'Con Aplicadores', value: units.filter(u => u.status === 'assigned' && !atCustomer(u)).length, bg:'#eaf7ee' },
-          { icon:'🏭', label:'En Clientes', value: units.filter(atCustomer).length, bg:'#e8f4fc' },
+          { icon:'🏭', label:'En Clientes', value: inCustomers.length, bg:'#e8f4fc' },
           { icon:'📸', label:'Usados',      value: units.filter(u => u.status === 'used').length,      bg:'#f0f7e0' },
           { icon:'🗑️', label:'Descartados', value: units.filter(u => u.status === 'destroyed').length, bg:'#fdeaea' },
         ].map((s,i) => (
@@ -485,11 +518,71 @@ export default function KitsDistributor({ profile }) {
         )}
       </div>
 
+      {/* Delivered to Customers, still unused — can be taken back (Rule 61) */}
+      {(inCustomers.length > 0 || returnOk) && (
+        <div style={{background:'#fff', borderRadius:'12px', border:'0.5px solid #ddddd5', overflow:'hidden', boxShadow:'0 1px 3px rgba(0,0,0,.06)', marginBottom:'16px'}}>
+          <div style={{padding:'14px 20px', borderBottom:'0.5px solid #ddddd5'}}>
+            <span style={{fontSize:'15px', fontWeight:700, color:'#0b4358'}}>En Clientes, sin usar — {inCustomers.length} kit{inCustomers.length === 1 ? '' : 's'}</span>
+            <div style={{fontSize:'12px', color:'#6b6b6b', marginTop:'2px'}}>Si entregaste kits por error, seleccionalos para devolverlos a tu stock.</div>
+          </div>
+          {returnOk && <div style={{margin:'12px 20px', padding:'10px 12px', borderRadius:'8px', color:'#1f6b35', fontSize:'12px', background:'#eaf7ee'}}>✅ {returnOk}</div>}
+          {returnError && <div style={{margin:'12px 20px', padding:'10px 12px', borderRadius:'8px', color:'#8b2020', fontSize:'12px', background:'#fdeaea'}}>⚠️ {returnError}</div>}
+          {inCustomers.length > 0 && (
+            <>
+              <div style={{padding:'14px 20px', borderBottom:'0.5px solid #ddddd5', display:'flex', flexWrap:'wrap', gap:'10px', alignItems:'center'}}>
+                <select aria-label="Filtrar por Cliente" value={customerFilter} onChange={e => { setCustomerFilter(e.target.value); setReturnSelected(new Set()); setReturnConfirm(false) }}
+                  style={{padding:'8px 10px', borderRadius:'7px', border:'1.5px solid #dde0d5', fontSize:'13px'}}>
+                  <option value="">Todos los Clientes</option>
+                  {customers.filter(c => inCustomers.some(u => u.org_id === c.id)).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+                <button className="btn-secondary btn-sm" disabled={returnSelected.size === 0} onClick={() => { setReturnOk(''); setReturnError(''); setReturnConfirm(true) }}>
+                  ↩️ Devolver a mi stock ({returnSelected.size})
+                </button>
+              </div>
+              {returnConfirm && returnSelected.size > 0 && (
+                <div style={{padding:'12px 20px', background:'#fff4e0', borderBottom:'0.5px solid #ddddd5', display:'flex', flexWrap:'wrap', gap:'8px', alignItems:'center'}}>
+                  <span style={{flex:'1 1 260px', fontSize:'13px', color:'#0b4358'}}>
+                    {returnSelected.size === 1 ? 'Este kit deja' : `Estos ${returnSelected.size} kits dejan`} de estar disponible{returnSelected.size === 1 ? '' : 's'} para el Cliente. Confirmá solo si {returnSelected.size === 1 ? 'lo' : 'los'} tenés con vos.
+                  </span>
+                  <button className="btn-primary btn-sm" disabled={returnSaving} onClick={handleReturn}>{returnSaving ? 'Guardando…' : 'Confirmar devolución'}</button>
+                  <button className="btn-secondary btn-sm" onClick={() => setReturnConfirm(false)}>Cancelar</button>
+                </div>
+              )}
+              <div className="table-scroll"><table style={{width:'100%', borderCollapse:'collapse', fontSize:'13px'}}>
+                <thead>
+                  <tr>
+                    <th style={{padding:'10px 16px', background:'#f5f5ee', borderBottom:'0.5px solid #ddddd5', textAlign:'left'}}>
+                      <input type="checkbox" aria-label="Seleccionar todos" checked={allReturnSelected} onChange={() => setReturnSelected(allReturnSelected ? new Set() : new Set(shownInCustomers.map(u => u.id)))}/>
+                    </th>
+                    {['Tracking', 'Lote', 'Cliente', 'Entregado'].map(h => (
+                      <th key={h} style={{fontSize:'11px', fontWeight:700, color:'#6b6b6b', textTransform:'uppercase', letterSpacing:'.06em', padding:'10px 16px', textAlign:'left', borderBottom:'0.5px solid #ddddd5', background:'#f5f5ee'}}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {shownInCustomers.map(u => (
+                    <tr key={u.id} style={{borderBottom:'0.5px solid #ddddd5'}}>
+                      <td style={{padding:'10px 16px'}}>
+                        <input type="checkbox" aria-label={u.tracking_number} checked={returnSelected.has(u.id)} onChange={() => toggleReturn(u.id)}/>
+                      </td>
+                      <td style={{padding:'10px 16px', fontWeight:700, fontFamily:'monospace'}}><KitNumberButton unit={u} onOpen={setHistoryId}/></td>
+                      <td style={{padding:'10px 16px', color:'#6b6b6b'}}>{u.lot_number}</td>
+                      <td style={{padding:'10px 16px'}}>{holderName(u)}</td>
+                      <td style={{padding:'10px 16px', color:'#6b6b6b'}}>{u.assigned_at ? new Date(u.assigned_at).toLocaleDateString('es-AR') : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table></div>
+            </>
+          )}
+        </div>
+      )}
+
       {/* Already assigned/used/destroyed — oversight */}
       {assignedOrBeyond.length > 0 && (
         <div style={{background:'#fff', borderRadius:'12px', border:'0.5px solid #ddddd5', overflow:'hidden', boxShadow:'0 1px 3px rgba(0,0,0,.06)'}}>
           <div style={{padding:'14px 20px', borderBottom:'0.5px solid #ddddd5'}}>
-            <span style={{fontSize:'15px', fontWeight:700, color:'#0b4358'}}>Entregados / usados / descartados — {assignedOrBeyond.length} kit{assignedOrBeyond.length === 1 ? '' : 's'}</span>
+            <span style={{fontSize:'15px', fontWeight:700, color:'#0b4358'}}>Asignados / usados / descartados — {assignedOrBeyond.length} kit{assignedOrBeyond.length === 1 ? '' : 's'}</span>
           </div>
           <div className="table-scroll"><table style={{width:'100%', borderCollapse:'collapse', fontSize:'13px'}}>
             <thead>
@@ -505,7 +598,7 @@ export default function KitsDistributor({ profile }) {
                   <td style={{padding:'10px 16px', fontWeight:700, fontFamily:'monospace'}}><KitNumberButton unit={u} onOpen={setHistoryId}/></td>
                   <td style={{padding:'10px 16px', color:'#6b6b6b'}}>{u.lot_number}</td>
                   <td style={{padding:'10px 16px'}}>{holderName(u)}</td>
-                  <td style={{padding:'10px 16px'}}>{atCustomer(u) ? 'En el Cliente' : STATUS_LABEL[u.status] || u.status}</td>
+                  <td style={{padding:'10px 16px'}}>{STATUS_LABEL[u.status] || u.status}</td>
                 </tr>
               ))}
             </tbody>

@@ -94,6 +94,8 @@ function Timeline({ unitId, onClose }) {
 
   const movementDetail = (m) => {
     if (m.action === 'released' || m.action === 'forwarded') return `${orgName(m.from_org_id)} → ${orgName(m.to_org_id)}`
+    // from is empty when the Customer was deleted afterwards.
+    if (m.action === 'returned') return m.from_org_id ? `${orgName(m.from_org_id)} → ${orgName(m.to_org_id)}` : orgName(m.to_org_id)
     if (m.action === 'assigned') return holder ? t('kitHistory.assignedTo', { name: holder }) : ''
     if (m.action === 'used') return place(kit.used_treatment_id)
     if (m.action === 'destroyed') return m.notes ? t('kitHistory.reason', { reason: m.notes }) : ''
